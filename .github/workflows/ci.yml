@@ -84,7 +84,8 @@ jobs:
           SUITE: smoke
         with:
           project-name: shop-e2e
-          source-version-override: main
+          # Tests live in the app repo; without a version override CodeBuild uses its default branch.
+          source-location-override: https://github.com/${{ github.repository_owner }}/shop-app.git
           env-vars-for-codebuild: TARGET_ENV,SUITE
       - name: Release staging environment
         if: always() && steps.lease.outputs.slot != ''
