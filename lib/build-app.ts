@@ -15,7 +15,9 @@ export interface BuiltApp {
 
 /**
  * Stacks are account-agnostic (only the region is fixed) so no account ID is ever
- * rendered into a template. Env stacks consume the shared stack through fixed export names.
+ * rendered into a template. Env stacks consume the shared stack through fixed export names and
+ * deliberately have no CDK stack dependency on it, so `cdk deploy shop-env-<env>` never deploys
+ * the shared stack as a side effect. Deploy `shop-shared` first.
  *
  * With `-c env=eph-pr-<n> -c slot=<10..19>` only that ephemeral env stack is synthesized.
  */
@@ -41,7 +43,6 @@ export function buildApp(app: App): BuiltApp {
       imageTag,
       description: `Shop environment ${envConfig.name}`,
     });
-    stack.addStackDependency(shared);
     applyEnvSuppressions(stack);
     return stack;
   });

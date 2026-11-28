@@ -64,17 +64,19 @@ written into templates. Do not commit `cdk.context.json` or `cdk.out` (both are 
 npx cdk bootstrap aws://<account>/us-west-2
 npx cdk deploy shop-shared
 # push an image tagged "bootstrap" to shop/web and shop/api, then:
-npx cdk deploy --exclusively shop-env-staging-1 shop-env-staging-2 shop-env-staging-3 shop-env-prod
+npx cdk deploy shop-env-staging-1 shop-env-staging-2 shop-env-staging-3 shop-env-prod
 ```
 
 Ephemeral env (only that stack is synthesized):
 
 ```bash
-npx cdk deploy --exclusively shop-env-eph-pr-42 -c env=eph-pr-42 -c slot=12
+npx cdk deploy shop-env-eph-pr-42 -c env=eph-pr-42 -c slot=12
 ```
 
 `-c imageTag=<tag>` sets the image tag used in the task definitions (default `bootstrap`).
-Use `--exclusively` for env stacks so a deploy never touches `shop-shared`.
+Env stacks have no CDK dependency on `shop-shared` (they use CloudFormation imports), so deploying an
+env stack never deploys the shared stack. Deploy `shop-shared` first; CloudFormation rejects an env
+stack whose imports do not exist yet.
 
 ## Security model
 
