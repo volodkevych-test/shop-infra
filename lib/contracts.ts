@@ -119,15 +119,30 @@ export const GITHUB_ROLES: readonly GitHubRoleSpec[] = [
   },
 ];
 
-/** OIDC `sub` claim for a role. Merge-queue subjects contain a per-group suffix, so they need StringLike. */
+/**
+ * Public GitHub numeric ids. Both repos use GitHub's immutable OIDC subject format
+ * (`<owner>@<owner-id>/<repo>@<repo-id>`), which survives repo or org renames.
+ */
+export const GITHUB_ORG_ID = '362438557';
+export const GITHUB_REPO_IDS: Readonly<Record<RepoName, string>> = {
+  [APP_REPO]: '1475904509',
+  [INFRA_REPO]: '1475904908',
+};
+
+/**
+ * OIDC `sub` claim for a role, matching the repos' custom subject template
+ * (`include_claim_keys: ["repo", "context", "event_name"]`). This is the single place to adjust
+ * if the empirically observed format differs. Merge-queue subjects contain a per-group ref
+ * suffix, so they need StringLike.
+ */
 export function githubSubject(repo: RepoName, trigger: GitHubTrigger): { operator: 'StringEquals' | 'StringLike'; sub: string } {
-  const prefix = `repo:${GITHUB_ORG}/${repo}`;
+  const prefix = `repo:${GITHUB_ORG}@${GITHUB_ORG_ID}/${repo}@${GITHUB_REPO_IDS[repo]}`;
   switch (trigger) {
     case 'pull_request':
-      return { operator: 'StringEquals', sub: `${prefix}:pull_request` };
+      return { operator: 'StringEquals', sub: `${prefix}:pull_request:event_name:pull_request` };
     case 'merge_queue':
-      return { operator: 'StringLike', sub: `${prefix}:ref:refs/heads/gh-readonly-queue/main/*` };
+      return { operator: 'StringLike', sub: `${prefix}:ref:refs/heads/gh-readonly-queue/main/*:event_name:merge_group` };
     case 'production':
-      return { operator: 'StringEquals', sub: `${prefix}:environment:production` };
+      return { operator: 'StringEquals', sub: `${prefix}:environment:production:event_name:push` };
   }
 }

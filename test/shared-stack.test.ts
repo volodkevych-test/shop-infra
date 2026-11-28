@@ -187,12 +187,20 @@ describe('GitHub OIDC', () => {
   });
 
   test.each([
-    ['gh-shop-pr', 'StringEquals', 'repo:volodkevych-test/shop-app:pull_request'],
-    ['gh-shop-queue', 'StringLike', 'repo:volodkevych-test/shop-app:ref:refs/heads/gh-readonly-queue/main/*'],
-    ['gh-shop-prod', 'StringEquals', 'repo:volodkevych-test/shop-app:environment:production'],
-    ['gh-infra-pr', 'StringEquals', 'repo:volodkevych-test/shop-infra:pull_request'],
-    ['gh-infra-queue', 'StringLike', 'repo:volodkevych-test/shop-infra:ref:refs/heads/gh-readonly-queue/main/*'],
-    ['gh-infra-prod', 'StringEquals', 'repo:volodkevych-test/shop-infra:environment:production'],
+    ['gh-shop-pr', 'StringEquals', 'repo:volodkevych-test@362438557/shop-app@1475904509:pull_request:event_name:pull_request'],
+    [
+      'gh-shop-queue',
+      'StringLike',
+      'repo:volodkevych-test@362438557/shop-app@1475904509:ref:refs/heads/gh-readonly-queue/main/*:event_name:merge_group',
+    ],
+    ['gh-shop-prod', 'StringEquals', 'repo:volodkevych-test@362438557/shop-app@1475904509:environment:production:event_name:push'],
+    ['gh-infra-pr', 'StringEquals', 'repo:volodkevych-test@362438557/shop-infra@1475904908:pull_request:event_name:pull_request'],
+    [
+      'gh-infra-queue',
+      'StringLike',
+      'repo:volodkevych-test@362438557/shop-infra@1475904908:ref:refs/heads/gh-readonly-queue/main/*:event_name:merge_group',
+    ],
+    ['gh-infra-prod', 'StringEquals', 'repo:volodkevych-test@362438557/shop-infra@1475904908:environment:production:event_name:push'],
   ])('%s trusts only %s %s with aud sts.amazonaws.com', (name, operator, sub) => {
     const statements = roleByName(name).AssumeRolePolicyDocument.Statement;
     expect(statements).toHaveLength(1);
