@@ -12,7 +12,7 @@ phases:
     commands:
       - npm run build
       - npm test
-      - npx cdk synth --all --quiet
+      - npx cdk synth --quiet
       - ci/scripts/diff.sh
 artifacts:
   files: [cdk-diff.txt]
