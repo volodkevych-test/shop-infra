@@ -39,6 +39,7 @@ export const EXPORTS = {
   albDns: 'shop-shared:AlbDns',
   albSecurityGroupId: 'shop-shared:AlbSecurityGroupId',
   codeBuildSecurityGroupId: 'shop-shared:CodeBuildSecurityGroupId',
+  prodSmokeSecurityGroupId: 'shop-shared:ProdSmokeSecurityGroupId',
   artifactBucketName: 'shop-shared:ArtifactBucketName',
 } as const;
 
@@ -48,6 +49,7 @@ export type ProjectName =
   | 'shop-deploy'
   | 'shop-e2e'
   | 'shop-promote'
+  | 'shop-smoke-prod'
   | 'infra-checks'
   | 'infra-deploy-env'
   | 'infra-deploy-prod';
@@ -57,18 +59,35 @@ export interface ProjectSpec {
   readonly repo: RepoName;
   readonly buildspec: string;
   readonly privileged: boolean;
-  readonly inVpc: boolean;
+  /** Projects that run in the VPC. The security group decides which env listeners they can reach. */
+  readonly vpcSecurityGroup?: CiSecurityGroupName;
 }
 
+/** `codebuild-vpc` reaches staging and ephemeral listeners only; `codebuild-prod-smoke` only prod. */
+export type CiSecurityGroupName = 'codebuild-vpc' | 'codebuild-prod-smoke';
+
 export const PROJECTS: readonly ProjectSpec[] = [
-  { name: 'shop-pr', repo: APP_REPO, buildspec: 'ci/buildspecs/pr.yml', privileged: true, inVpc: false },
-  { name: 'shop-merge', repo: APP_REPO, buildspec: 'ci/buildspecs/merge.yml', privileged: true, inVpc: false },
-  { name: 'shop-deploy', repo: APP_REPO, buildspec: 'ci/buildspecs/deploy.yml', privileged: false, inVpc: false },
-  { name: 'shop-e2e', repo: APP_REPO, buildspec: 'ci/buildspecs/e2e.yml', privileged: false, inVpc: true },
-  { name: 'shop-promote', repo: APP_REPO, buildspec: 'ci/buildspecs/promote.yml', privileged: false, inVpc: false },
-  { name: 'infra-checks', repo: INFRA_REPO, buildspec: 'ci/buildspecs/checks.yml', privileged: false, inVpc: false },
-  { name: 'infra-deploy-env', repo: INFRA_REPO, buildspec: 'ci/buildspecs/deploy-env.yml', privileged: false, inVpc: false },
-  { name: 'infra-deploy-prod', repo: INFRA_REPO, buildspec: 'ci/buildspecs/deploy-prod.yml', privileged: false, inVpc: false },
+  { name: 'shop-pr', repo: APP_REPO, buildspec: 'ci/buildspecs/pr.yml', privileged: true },
+  { name: 'shop-merge', repo: APP_REPO, buildspec: 'ci/buildspecs/merge.yml', privileged: true },
+  { name: 'shop-deploy', repo: APP_REPO, buildspec: 'ci/buildspecs/deploy.yml', privileged: false },
+  {
+    name: 'shop-e2e',
+    repo: APP_REPO,
+    buildspec: 'ci/buildspecs/e2e.yml',
+    privileged: false,
+    vpcSecurityGroup: 'codebuild-vpc',
+  },
+  { name: 'shop-promote', repo: APP_REPO, buildspec: 'ci/buildspecs/promote.yml', privileged: false },
+  {
+    name: 'shop-smoke-prod',
+    repo: APP_REPO,
+    buildspec: 'ci/buildspecs/smoke-prod.yml',
+    privileged: false,
+    vpcSecurityGroup: 'codebuild-prod-smoke',
+  },
+  { name: 'infra-checks', repo: INFRA_REPO, buildspec: 'ci/buildspecs/checks.yml', privileged: false },
+  { name: 'infra-deploy-env', repo: INFRA_REPO, buildspec: 'ci/buildspecs/deploy-env.yml', privileged: false },
+  { name: 'infra-deploy-prod', repo: INFRA_REPO, buildspec: 'ci/buildspecs/deploy-prod.yml', privileged: false },
 ];
 
 export type GitHubTrigger = 'pull_request' | 'merge_queue' | 'production';
@@ -98,7 +117,7 @@ export const GITHUB_ROLES: readonly GitHubRoleSpec[] = [
     name: 'gh-shop-prod',
     repo: APP_REPO,
     trigger: 'production',
-    projects: ['shop-promote', 'shop-e2e'],
+    projects: ['shop-promote', 'shop-smoke-prod'],
     leases: false,
     ciState: true,
   },
@@ -115,7 +134,7 @@ export const GITHUB_ROLES: readonly GitHubRoleSpec[] = [
     name: 'gh-infra-prod',
     repo: INFRA_REPO,
     trigger: 'production',
-    projects: ['infra-deploy-prod', 'shop-e2e'],
+    projects: ['infra-deploy-prod'],
     leases: false,
     ciState: true,
   },

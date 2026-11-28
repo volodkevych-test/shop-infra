@@ -65,6 +65,7 @@ export class SharedStack extends Stack {
   readonly alb: elbv2.ApplicationLoadBalancer;
   readonly albSecurityGroup: ec2.SecurityGroup;
   readonly codeBuildSecurityGroup: ec2.SecurityGroup;
+  readonly prodSmokeSecurityGroup: ec2.SecurityGroup;
   readonly artifactBucket: s3.Bucket;
   readonly leaseTable: dynamodb.Table;
   readonly projects: Readonly<Record<ProjectName, codebuild.Project>>;
@@ -107,7 +108,13 @@ export class SharedStack extends Stack {
     this.codeBuildSecurityGroup = new ec2.SecurityGroup(this, 'CodeBuildSecurityGroup', {
       vpc: this.vpc,
       securityGroupName: 'codebuild-vpc',
-      description: 'CodeBuild projects that run inside the VPC',
+      description: 'CodeBuild E2E against staging and ephemeral envs',
+      allowAllOutbound: true,
+    });
+    this.prodSmokeSecurityGroup = new ec2.SecurityGroup(this, 'ProdSmokeSecurityGroup', {
+      vpc: this.vpc,
+      securityGroupName: 'codebuild-prod-smoke',
+      description: 'CodeBuild smoke tests against prod (the only CI source allowed on prod listeners)',
       allowAllOutbound: true,
     });
 
@@ -187,6 +194,7 @@ export class SharedStack extends Stack {
     this.publishExport(EXPORTS.albDns, this.alb.loadBalancerDnsName);
     this.publishExport(EXPORTS.albSecurityGroupId, this.albSecurityGroup.securityGroupId);
     this.publishExport(EXPORTS.codeBuildSecurityGroupId, this.codeBuildSecurityGroup.securityGroupId);
+    this.publishExport(EXPORTS.prodSmokeSecurityGroupId, this.prodSmokeSecurityGroup.securityGroupId);
     this.publishExport(EXPORTS.artifactBucketName, this.artifactBucket.bucketName);
   }
 
@@ -256,15 +264,17 @@ export class SharedStack extends Stack {
       environmentVariables: {
         ARTIFACT_BUCKET: { value: this.artifactBucket.bucketName },
         AWS_REGION: { value: Aws.REGION },
-        ...(spec.inVpc ? { ALB_DNS: { value: this.alb.loadBalancerDnsName } } : {}),
+        ...(spec.vpcSecurityGroup ? { ALB_DNS: { value: this.alb.loadBalancerDnsName } } : {}),
       },
       logging: { cloudWatch: { logGroup } },
       timeout: BUILD_TIMEOUT,
-      ...(spec.inVpc
+      ...(spec.vpcSecurityGroup
         ? {
             vpc: this.vpc,
             subnetSelection: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-            securityGroups: [this.codeBuildSecurityGroup],
+            securityGroups: [
+              spec.vpcSecurityGroup === 'codebuild-prod-smoke' ? this.prodSmokeSecurityGroup : this.codeBuildSecurityGroup,
+            ],
           }
         : {}),
     });

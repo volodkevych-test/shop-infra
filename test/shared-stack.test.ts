@@ -67,6 +67,7 @@ describe('network', () => {
       SecurityGroupIngress: Match.absent(),
     });
     template.hasResourceProperties('AWS::EC2::SecurityGroup', { GroupName: 'codebuild-vpc' });
+    template.hasResourceProperties('AWS::EC2::SecurityGroup', { GroupName: 'codebuild-prod-smoke' });
   });
 });
 
@@ -141,6 +142,7 @@ describe('core resources', () => {
         'shop-shared:AlbDns',
         'shop-shared:AlbSecurityGroupId',
         'shop-shared:CodeBuildSecurityGroupId',
+        'shop-shared:ProdSmokeSecurityGroupId',
         'shop-shared:ArtifactBucketName',
       ]),
     );
@@ -228,6 +230,17 @@ describe('GitHub OIDC', () => {
     for (const r of GITHUB_ROLES.filter((r) => r.trigger !== 'merge_queue')) {
       expect(githubSubject(r.repo, r.trigger).sub).not.toContain('*');
     }
+  });
+
+  test.each([
+    ['gh-shop-pr', ['shop-pr']],
+    ['gh-shop-queue', ['shop-deploy', 'shop-e2e', 'shop-merge']],
+    ['gh-shop-prod', ['shop-promote', 'shop-smoke-prod']],
+    ['gh-infra-pr', ['infra-checks']],
+    ['gh-infra-queue', ['infra-deploy-env', 'shop-e2e']],
+    ['gh-infra-prod', ['infra-deploy-prod']],
+  ])('%s may start exactly %p', (name, projects) => {
+    expect([...GITHUB_ROLES.find((r) => r.name === name)!.projects].sort()).toEqual(projects);
   });
 
   test.each(GITHUB_ROLES.map((r) => [r.name, r] as const))('%s can only start and read its own projects', (name, spec) => {
@@ -324,17 +337,35 @@ describe('CodeBuild projects', () => {
     expect(project.Triggers?.Webhook ?? false).toBe(false);
     expect(project.Environment.Image).toBe('aws/codebuild/standard:7.0');
     expect(project.Environment.PrivilegedMode).toBe(spec.privileged);
-    expect(project.VpcConfig !== undefined).toBe(spec.inVpc);
+    const inVpc = spec.vpcSecurityGroup !== undefined;
+    expect(project.VpcConfig !== undefined).toBe(inVpc);
     const envNames = project.Environment.EnvironmentVariables.map((v: any) => v.Name).sort();
-    expect(envNames).toEqual(spec.inVpc ? ['ALB_DNS', 'ARTIFACT_BUCKET', 'AWS_REGION'] : ['ARTIFACT_BUCKET', 'AWS_REGION']);
+    expect(envNames).toEqual(inVpc ? ['ALB_DNS', 'ARTIFACT_BUCKET', 'AWS_REGION'] : ['ARTIFACT_BUCKET', 'AWS_REGION']);
   });
 
   test('privileged mode only for shop-pr and shop-merge', () => {
     expect(projects.filter((p) => p.Environment.PrivilegedMode).map((p) => p.Name).sort()).toEqual(['shop-merge', 'shop-pr']);
   });
 
-  test('only shop-e2e runs in the VPC', () => {
-    expect(projects.filter((p) => p.VpcConfig).map((p) => p.Name)).toEqual(['shop-e2e']);
+  test('only shop-e2e and shop-smoke-prod run in the VPC, each with its own security group', () => {
+    const sgIdOf = (groupName: string) =>
+      Object.entries(template.findResources('AWS::EC2::SecurityGroup')).find(
+        ([, r]: [string, any]) => r.Properties.GroupName === groupName,
+      )![0];
+    const vpcProjects = Object.fromEntries(
+      projects.filter((p) => p.VpcConfig).map((p) => [p.Name, JSON.stringify(p.VpcConfig.SecurityGroupIds)]),
+    );
+    expect(Object.keys(vpcProjects).sort()).toEqual(['shop-e2e', 'shop-smoke-prod']);
+    expect(vpcProjects['shop-e2e']).toBe(JSON.stringify([{ 'Fn::GetAtt': [sgIdOf('codebuild-vpc'), 'GroupId'] }]));
+    expect(vpcProjects['shop-smoke-prod']).toBe(
+      JSON.stringify([{ 'Fn::GetAtt': [sgIdOf('codebuild-prod-smoke'), 'GroupId'] }]),
+    );
+  });
+
+  test('shop-smoke-prod uses the smoke-prod buildspec from shop-app', () => {
+    const smoke = projects.find((p) => p.Name === 'shop-smoke-prod')!;
+    expect(smoke.Source.BuildSpec).toBe('ci/buildspecs/smoke-prod.yml');
+    expect(smoke.Source.Location).toBe('https://github.com/volodkevych-test/shop-app.git');
   });
 
   test('shop-e2e runs in the private subnets with the codebuild-vpc security group', () => {

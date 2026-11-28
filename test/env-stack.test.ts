@@ -137,7 +137,13 @@ describe.each(STATIC_ENVS.map((e) => [e.name, e] as const))('env %s', (name, env
     }
   });
 
-  test('ALB ingress only on this env listener ports, from codebuild-vpc and the web tasks', () => {
+  test('ALB ingress only on this env listener ports, from its CI security group and the web tasks', () => {
+    // Only the prod smoke security group may reach the prod listeners; codebuild-vpc only non-prod.
+    const ciSecurityGroupExport =
+      env.kind === 'prod' ? 'shop-shared:ProdSmokeSecurityGroupId' : 'shop-shared:CodeBuildSecurityGroupId';
+    const otherExport =
+      env.kind === 'prod' ? 'shop-shared:CodeBuildSecurityGroupId' : 'shop-shared:ProdSmokeSecurityGroupId';
+    expect(JSON.stringify(template.toJSON())).not.toContain(otherExport);
     const base = 10000 + 10 * env.slot;
     const webSgId = Object.entries(template.findResources('AWS::EC2::SecurityGroup')).find(([, r]: [string, any]) =>
       r.Properties.GroupDescription.startsWith(`shop-${name}-web`),
@@ -148,7 +154,7 @@ describe.each(STATIC_ENVS.map((e) => [e.name, e] as const))('env %s', (name, env
     const summary = albRules
       .map((r) => {
         const source =
-          JSON.stringify(r.SourceSecurityGroupId) === JSON.stringify(importOf('shop-shared:CodeBuildSecurityGroupId'))
+          JSON.stringify(r.SourceSecurityGroupId) === JSON.stringify(importOf(ciSecurityGroupExport))
             ? 'codebuild'
             : JSON.stringify(r.SourceSecurityGroupId).includes(webSgId)
               ? 'web'

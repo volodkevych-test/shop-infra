@@ -67,7 +67,7 @@ export class EnvStack extends Stack {
   private readonly cluster: ecs.ICluster;
   private readonly alb: elbv2.IApplicationLoadBalancer;
   private readonly albSecurityGroup: ec2.ISecurityGroup;
-  private readonly codeBuildSecurityGroup: ec2.ISecurityGroup;
+  private readonly ciSecurityGroup: ec2.ISecurityGroup;
   private readonly application: codedeploy.IEcsApplication;
 
   constructor(scope: Construct, id: string, props: EnvStackProps) {
@@ -100,10 +100,11 @@ export class EnvStack extends Stack {
       securityGroupAllowsAllOutbound: false,
       vpc: this.vpc,
     });
-    this.codeBuildSecurityGroup = ec2.SecurityGroup.fromSecurityGroupId(
+    // Prod listeners are reachable only from the prod smoke project; E2E reaches non-prod only.
+    this.ciSecurityGroup = ec2.SecurityGroup.fromSecurityGroupId(
       this,
-      'CodeBuildSecurityGroup',
-      Fn.importValue(EXPORTS.codeBuildSecurityGroupId),
+      'CiSecurityGroup',
+      Fn.importValue(env.kind === 'prod' ? EXPORTS.prodSmokeSecurityGroupId : EXPORTS.codeBuildSecurityGroupId),
     );
     this.application = codedeploy.EcsApplication.fromEcsApplicationName(this, 'Application', CODEDEPLOY_APP_NAME);
 
@@ -158,7 +159,7 @@ export class EnvStack extends Stack {
     // The env's four listener ports are contiguous; one range rule keeps the ALB security group
     // well under its per-group rule quota when all ephemeral slots are in use.
     this.albSecurityGroup.addIngressRule(
-      this.codeBuildSecurityGroup,
+      this.ciSecurityGroup,
       ec2.Port.tcpRange(this.ports.webProd, this.ports.apiTest),
       `${env.name} CodeBuild in VPC to listeners`,
     );
