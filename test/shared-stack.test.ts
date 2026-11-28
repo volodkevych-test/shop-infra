@@ -87,7 +87,7 @@ describe('core resources', () => {
 
   test('artifact bucket blocks public access, enforces TLS and encrypts', () => {
     template.hasResourceProperties('AWS::S3::Bucket', {
-      BucketName: { 'Fn::Join': ['', ['shop-artifacts-', { Ref: 'AWS::AccountId' }, '-', { Ref: 'AWS::Region' }]] },
+      BucketName: Match.absent(),
       PublicAccessBlockConfiguration: {
         BlockPublicAcls: true,
         BlockPublicPolicy: true,
