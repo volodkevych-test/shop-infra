@@ -4,6 +4,8 @@ export const GITHUB_ORG = 'volodkevych-test';
 export const APP_REPO = 'shop-app';
 export const INFRA_REPO = 'shop-infra';
 export type RepoName = typeof APP_REPO | typeof INFRA_REPO;
+/** Clone URL used as the CodeBuild source location (and sent by the GitHub action as the override). */
+export const githubRepoUrl = (repo: RepoName): string => `https://github.com/${GITHUB_ORG}/${repo}.git`;
 
 export const SHARED_STACK_NAME = 'shop-shared';
 export const envStackName = (env: string): string => `shop-env-${env}`;

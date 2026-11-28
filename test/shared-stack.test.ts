@@ -267,6 +267,48 @@ describe('GitHub OIDC', () => {
   });
 });
 
+describe('GitHub role StartBuild guardrails', () => {
+  const projectArnName = (resource: any): string => {
+    const parts: any[] = resource['Fn::Join'][1];
+    return String(parts[parts.length - 1]).replace(':project/', '');
+  };
+
+  test.each(GITHUB_ROLES.map((r) => [r.name, r] as const))('%s denies buildspec and source-location overrides', (name, spec) => {
+    const denies = statementsForRole(logicalIdOfRole(name)).filter((s) => s.Effect === 'Deny');
+    for (const d of denies) expect(d.Action).toBe('codebuild:StartBuild');
+
+    const buildspecDeny = denies.filter((d) => d.Condition?.Null);
+    expect(buildspecDeny).toHaveLength(1);
+    expect(buildspecDeny[0].Condition).toEqual({ Null: { 'codebuild:source.buildspec': 'false' } });
+    expect(asArray(buildspecDeny[0].Resource).map(projectArnName).sort()).toEqual([...spec.projects].sort());
+
+    const locationDenies = denies.filter((d) => d.Condition?.StringNotEqualsIfExists);
+    const byLocation = Object.fromEntries(
+      locationDenies.map((d) => {
+        expect(Object.keys(d.Condition)).toEqual(['StringNotEqualsIfExists']);
+        const locations = d.Condition.StringNotEqualsIfExists['codebuild:source.location'];
+        expect(asArray(locations)).toHaveLength(1);
+        return [asArray(locations)[0], asArray(d.Resource).map(projectArnName).sort()];
+      }),
+    );
+    const expected: Record<string, string[]> = {};
+    for (const project of PROJECTS.filter((p) => spec.projects.includes(p.name))) {
+      const url = `https://github.com/volodkevych-test/${project.repo}.git`;
+      (expected[url] ??= []).push(project.name);
+    }
+    for (const list of Object.values(expected)) list.sort();
+    expect(byLocation).toEqual(expected);
+  });
+
+  test('shop-infra queue may start shop-e2e only with the shop-app source location', () => {
+    const denies = statementsForRole(logicalIdOfRole('gh-infra-queue')).filter((s) => s.Condition?.StringNotEqualsIfExists);
+    const e2e = denies.find((d) => asArray(d.Resource).map(projectArnName).includes('shop-e2e'));
+    expect(e2e.Condition.StringNotEqualsIfExists['codebuild:source.location']).toEqual(
+      'https://github.com/volodkevych-test/shop-app.git',
+    );
+  });
+});
+
 describe('CodeBuild projects', () => {
   const projects = propsOf(template, 'AWS::CodeBuild::Project');
 

@@ -25,6 +25,8 @@ import {
   PROJECTS,
   ProjectName,
   ProjectSpec,
+  RepoName,
+  githubRepoUrl,
   SSM_ALB_DNS,
   SSM_ARTIFACT_BUCKET,
   SSM_PREFIX,
@@ -368,14 +370,37 @@ export class SharedStack extends Stack {
       maxSessionDuration: spec.trigger === 'merge_queue' ? GITHUB_QUEUE_ROLE_SESSION : GITHUB_ROLE_SESSION,
     });
 
+    const projectArn = (name: ProjectName) => this.formatArn({ service: 'codebuild', resource: 'project', resourceName: name });
     role.addToPolicy(
       new iam.PolicyStatement({
         actions: ['codebuild:StartBuild', 'codebuild:BatchGetBuilds'],
-        resources: spec.projects.map((name) =>
-          this.formatArn({ service: 'codebuild', resource: 'project', resourceName: name }),
-        ),
+        resources: spec.projects.map(projectArn),
       }),
     );
+    // Defense in depth: a caller can only run the buildspec committed in the project's own repo.
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        effect: iam.Effect.DENY,
+        actions: ['codebuild:StartBuild'],
+        resources: spec.projects.map(projectArn),
+        conditions: { Null: { 'codebuild:source.buildspec': 'false' } },
+      }),
+    );
+    const projectsByRepo = new Map<string, ProjectName[]>();
+    for (const project of PROJECTS.filter((p) => spec.projects.includes(p.name))) {
+      projectsByRepo.set(project.repo, [...(projectsByRepo.get(project.repo) ?? []), project.name]);
+    }
+    for (const [repo, names] of projectsByRepo) {
+      // IfExists makes this fail closed: a StartBuild without a location override is also denied.
+      role.addToPolicy(
+        new iam.PolicyStatement({
+          effect: iam.Effect.DENY,
+          actions: ['codebuild:StartBuild'],
+          resources: names.map(projectArn),
+          conditions: { StringNotEqualsIfExists: { 'codebuild:source.location': githubRepoUrl(repo as RepoName) } },
+        }),
+      );
+    }
     role.addToPolicy(
       new iam.PolicyStatement({
         actions: ['logs:GetLogEvents'],
