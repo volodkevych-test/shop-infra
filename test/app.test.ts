@@ -83,6 +83,6 @@ describe('app', () => {
 test('env stacks do not depend on the shared stack, so deploying one never deploys shop-shared', () => {
   const { envStacks } = synthApp();
   for (const stack of envStacks) {
-    expect(stack.dependencies).toEqual([]);
+    expect(stack.dependencies.map((d) => d.stackName)).toEqual([]);
   }
 });
