@@ -85,6 +85,31 @@ describe('core resources', () => {
     }
   });
 
+  test.each(['shop/web', 'shop/api'])('%s lifecycle keeps verified and bootstrap images, expires the rest after 14 days', (name) => {
+    const repo = propsOf(template, 'AWS::ECR::Repository').find((r) => r.RepositoryName === name)!;
+    const rules = JSON.parse(repo.LifecyclePolicy.LifecyclePolicyText).rules;
+    expect(rules).toEqual([
+      {
+        rulePriority: 1,
+        description: expect.any(String),
+        selection: { tagStatus: 'tagged', tagPrefixList: ['verified-'], countType: 'imageCountMoreThan', countNumber: 100 },
+        action: { type: 'expire' },
+      },
+      {
+        rulePriority: 2,
+        description: expect.any(String),
+        selection: { tagStatus: 'tagged', tagPatternList: ['bootstrap'], countType: 'imageCountMoreThan', countNumber: 1 },
+        action: { type: 'expire' },
+      },
+      {
+        rulePriority: 3,
+        description: expect.any(String),
+        selection: { tagStatus: 'any', countType: 'sinceImagePushed', countNumber: 14, countUnit: 'days' },
+        action: { type: 'expire' },
+      },
+    ]);
+  });
+
   test('artifact bucket blocks public access, enforces TLS and encrypts', () => {
     template.hasResourceProperties('AWS::S3::Bucket', {
       BucketName: Match.absent(),

@@ -33,7 +33,7 @@ import {
   WEB_REPOSITORY,
   githubSubject,
 } from './contracts';
-import { ALL_AT_ONCE, CANARY_10_PERCENT_5_MINUTES } from '../config/envs';
+import { ALL_AT_ONCE, BOOTSTRAP_IMAGE_TAG, CANARY_10_PERCENT_5_MINUTES } from '../config/envs';
 
 const GITHUB_OIDC_HOST = 'token.actions.githubusercontent.com';
 const STS_AUDIENCE = 'sts.amazonaws.com';
@@ -42,7 +42,9 @@ const PUBLIC_SUBNET_MASK = 24;
 const PRIVATE_SUBNET_MASK = 20;
 const MAX_AZS = 2;
 const NAT_GATEWAYS = 1;
-const ECR_IMAGES_TO_KEEP = 200;
+const VERIFIED_TAG_PREFIX = 'verified-';
+const VERIFIED_IMAGES_TO_KEEP = 100;
+const UNVERIFIED_IMAGE_MAX_AGE = Duration.days(14);
 const REPORT_RETENTION = Duration.days(90);
 const BUILD_TIMEOUT = Duration.minutes(60);
 const GITHUB_ROLE_SESSION = Duration.hours(1);
@@ -237,7 +239,29 @@ export class SharedStack extends Stack {
       imageScanOnPush: true,
       // Images are keyed by git tree SHA; immutability guarantees prod runs exactly what was verified.
       imageTagMutability: ecr.TagMutability.IMMUTABLE,
-      lifecycleRules: [{ maxImageCount: ECR_IMAGES_TO_KEEP }],
+      // ECR applies rules in priority order and an image matched by a higher-priority rule cannot be
+      // expired by a lower one, so rules 1 and 2 protect verified and bootstrap images from rule 3.
+      lifecycleRules: [
+        {
+          rulePriority: 1,
+          description: 'Keep the newest verified images',
+          tagPrefixList: [VERIFIED_TAG_PREFIX],
+          maxImageCount: VERIFIED_IMAGES_TO_KEEP,
+        },
+        {
+          rulePriority: 2,
+          // Tags are immutable, so there is exactly one bootstrap image and it is never expired.
+          description: 'Never expire the bootstrap image',
+          tagPatternList: [BOOTSTRAP_IMAGE_TAG],
+          maxImageCount: 1,
+        },
+        {
+          rulePriority: 3,
+          description: 'Expire all other images',
+          tagStatus: ecr.TagStatus.ANY,
+          maxImageAge: UNVERIFIED_IMAGE_MAX_AGE,
+        },
+      ],
       removalPolicy: RemovalPolicy.RETAIN,
     });
   }
