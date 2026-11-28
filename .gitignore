@@ -7,3 +7,4 @@ cdk.context.json
 .cdk.staging/
 coverage/
 .env
+.omc/
