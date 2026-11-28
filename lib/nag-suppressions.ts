@@ -6,6 +6,8 @@ import { IConstruct } from 'constructs';
 import { SharedStack } from './shared-stack';
 
 const NAG = 'AwsSolutions-';
+/** Fixed construct id CDK uses for the AwsCustomResource singleton function. */
+const AWS_CUSTOM_RESOURCE_PROVIDER_ID = 'AWS679f53fac002430cb0da5b7982bd2287';
 
 function acknowledge(construct: IConstruct, rule: string, reason: string): void {
   Validations.of(construct).acknowledge({ id: `${NAG}${rule}`, reason });
@@ -38,6 +40,16 @@ export function applySharedSuppressions(stack: SharedStack): void {
     acknowledge(project, 'CB4', 'Build artifacts and logs use the AWS managed key; no customer managed key is required.');
     // Covers the service role policy and, for VPC projects, the network-interface policy.
     acknowledge(project, 'IAM5', CI_ROLE_WILDCARDS);
+  }
+  // Singleton Lambda behind the AwsCustomResource that seeds the lease table.
+  const seedProvider = stack.node.tryFindChild(AWS_CUSTOM_RESOURCE_PROVIDER_ID);
+  if (seedProvider) {
+    acknowledge(seedProvider, 'L1', 'Runtime is chosen and maintained by the CDK AwsCustomResource provider.');
+    acknowledge(
+      seedProvider,
+      'IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]',
+      'CDK-managed provider role; the managed policy only grants CloudWatch Logs writes.',
+    );
   }
   for (const role of stack.node.findAll().filter((c): c is iam.Role => c instanceof iam.Role)) {
     if (role.node.id.startsWith('gh-')) {

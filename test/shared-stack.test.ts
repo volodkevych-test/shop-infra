@@ -25,6 +25,8 @@ function statementsForRole(roleLogicalId: string): any[] {
 }
 
 const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]);
+const resourcesFor = (statements: any[], action: string) =>
+  JSON.stringify(statements.filter((s) => asArray(s.Action).includes(action)).map((s) => s.Resource));
 
 describe('network', () => {
   test('VPC with 2 public and 2 private subnets and exactly one NAT gateway', () => {
@@ -145,6 +147,28 @@ describe('core resources', () => {
   });
 });
 
+describe('lease table seeding', () => {
+  const seeds = Object.values(template.findResources('Custom::AWS')).map((r: any) => r.Properties);
+  const calls = seeds.map((p) => ({
+    create: JSON.stringify(p.Create),
+    update: JSON.stringify(p.Update),
+  }));
+
+  test('one conditional put per slot, on create and update', () => {
+    expect(seeds).toHaveLength(13);
+    for (const slot of ['staging-1', 'staging-2', 'staging-3', ...Array.from({ length: 10 }, (_, i) => `eph-${10 + i}`)]) {
+      const call = calls.find((c) => c.create.includes(`\\"S\\":\\"${slot}\\"`));
+      expect(call).toBeDefined();
+      expect(call!.update).toBe(call!.create);
+      expect(call!.create).toContain('attribute_not_exists(slot)');
+      expect(call!.create).toContain('ConditionalCheckFailedException');
+      expect(call!.create).toContain(slot.startsWith('staging') ? 'staging' : 'ephemeral');
+      expect(call!.create).not.toContain('holder');
+    }
+    for (const p of seeds) expect(p.Delete).toBeUndefined();
+  });
+});
+
 describe('GitHub OIDC', () => {
   test('provider for GitHub Actions with the STS audience', () => {
     template.hasResourceProperties('AWS::IAM::OIDCProvider', {
@@ -193,19 +217,16 @@ describe('GitHub OIDC', () => {
     const actions = new Set(statements.flatMap((s) => asArray(s.Action)));
     const allowed = new Set(['codebuild:StartBuild', 'codebuild:BatchGetBuilds', 'logs:GetLogEvents']);
     if (spec.leases) {
-      for (const a of [
-        'dynamodb:GetItem',
-        'dynamodb:PutItem',
-        'dynamodb:UpdateItem',
-        'dynamodb:DeleteItem',
-        'dynamodb:Query',
-        'dynamodb:Scan',
-        'ssm:GetParameter',
-        'ssm:GetParameters',
-        'ssm:GetParametersByPath',
-      ]) {
-        allowed.add(a);
-      }
+      for (const a of ['dynamodb:GetItem', 'dynamodb:UpdateItem', 'dynamodb:Query', 'dynamodb:Scan']) allowed.add(a);
+    }
+    if (spec.ciState) {
+      allowed.add('ssm:GetParameter');
+      allowed.add('s3:PutObject');
+      expect(resourcesFor(statements, 's3:PutObject')).toMatch(/\/timings\/\*"\]\]\}\]$/);
+      expect(resourcesFor(statements, 'ssm:GetParameter')).toContain(':parameter/shop/*');
+    } else {
+      expect(actions).not.toContain('s3:PutObject');
+      expect(actions).not.toContain('ssm:GetParameter');
     }
     for (const a of actions) {
       expect(allowed).toContain(a);
@@ -244,12 +265,16 @@ describe('CodeBuild projects', () => {
     expect(project.Environment.Image).toBe('aws/codebuild/standard:7.0');
     expect(project.Environment.PrivilegedMode).toBe(spec.privileged);
     expect(project.VpcConfig !== undefined).toBe(spec.inVpc);
-    const envNames = project.Environment.EnvironmentVariables.map((v: any) => v.Name);
-    expect(envNames).toEqual(expect.arrayContaining(['ARTIFACT_BUCKET', 'ALB_DNS', 'AWS_REGION']));
+    const envNames = project.Environment.EnvironmentVariables.map((v: any) => v.Name).sort();
+    expect(envNames).toEqual(spec.inVpc ? ['ALB_DNS', 'ARTIFACT_BUCKET', 'AWS_REGION'] : ['ARTIFACT_BUCKET', 'AWS_REGION']);
   });
 
   test('privileged mode only for shop-pr and shop-merge', () => {
     expect(projects.filter((p) => p.Environment.PrivilegedMode).map((p) => p.Name).sort()).toEqual(['shop-merge', 'shop-pr']);
+  });
+
+  test('only shop-e2e runs in the VPC', () => {
+    expect(projects.filter((p) => p.VpcConfig).map((p) => p.Name)).toEqual(['shop-e2e']);
   });
 
   test('shop-e2e runs in the private subnets with the codebuild-vpc security group', () => {
@@ -273,8 +298,6 @@ describe('CodeBuild service roles', () => {
     return statementsForRole(roleId);
   }
   const actionsOf = (statements: any[]) => new Set(statements.flatMap((s) => asArray(s.Action)).map(String));
-  const resourcesFor = (statements: any[], action: string) =>
-    JSON.stringify(statements.filter((s) => asArray(s.Action).includes(action)).map((s) => s.Resource));
 
   test('shop-pr cannot push images, deploy, or assume roles', () => {
     const actions = [...actionsOf(projectStatements('shop-pr'))];
@@ -292,7 +315,33 @@ describe('CodeBuild service roles', () => {
       .flatMap((s) => asArray(s.Resource))
       .map((r: any) => repos[r['Fn::GetAtt'][0]].Properties.RepositoryName);
     expect(pushTargets.sort()).toEqual(['shop/api', 'shop/web']);
+    expect(actions).toContain('ecr:BatchGetImage');
+    expect(actions).toContain('ecr:DescribeImages');
     expect([...actions].filter((a) => /^(ecs|codedeploy|iam|sts):/.test(a))).toEqual([]);
+  });
+
+  test.each(['shop-pr', 'shop-merge', 'shop-e2e'])('%s can publish test reports to its own report groups', (projectName) => {
+    const statements = projectStatements(projectName);
+    const project = Object.entries(template.findResources('AWS::CodeBuild::Project')).find(
+      ([, r]: [string, any]) => r.Properties.Name === projectName,
+    )!;
+    for (const a of [
+      'codebuild:CreateReportGroup',
+      'codebuild:CreateReport',
+      'codebuild:UpdateReport',
+      'codebuild:BatchPutTestCases',
+      'codebuild:BatchPutCodeCoverages',
+    ]) {
+      const resources = resourcesFor(statements, a);
+      expect(resources).toContain(':report-group/');
+      expect(resources).toContain(`{"Ref":"${project[0]}"},"-*"`);
+    }
+  });
+
+  test.each(['shop-deploy', 'shop-promote'])('%s has read-only ECR access', (projectName) => {
+    const actions = actionsOf(projectStatements(projectName));
+    for (const a of ['ecr:DescribeImages', 'ecr:BatchGetImage', 'ecr:DescribeRepositories']) expect(actions).toContain(a);
+    for (const a of ['ecr:PutImage', 'ecr:InitiateLayerUpload', 'ecr:CompleteLayerUpload']) expect(actions).not.toContain(a);
   });
 
   test.each([

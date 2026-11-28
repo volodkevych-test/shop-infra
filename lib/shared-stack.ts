@@ -10,6 +10,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
+import * as cr from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
 import {
   API_REPOSITORY,
@@ -19,6 +20,7 @@ import {
   GITHUB_ORG,
   GITHUB_ROLES,
   GitHubRoleSpec,
+  LEASE_SLOTS,
   LEASE_TABLE_NAME,
   PROJECTS,
   ProjectName,
@@ -135,6 +137,8 @@ export class SharedStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
+    this.seedLeaseSlots();
+
     new ssm.StringParameter(this, 'AlbDnsParameter', {
       parameterName: SSM_ALB_DNS,
       stringValue: this.alb.loadBalancerDnsName,
@@ -183,6 +187,34 @@ export class SharedStack extends Stack {
     this.publishExport(EXPORTS.artifactBucketName, this.artifactBucket.bucketName);
   }
 
+  /**
+   * Creates one row per lease slot. The conditional put never overwrites an existing row, so a
+   * stack update cannot clobber a live lease (`holder`, `expiresAt`). Rows are left on delete.
+   */
+  private seedLeaseSlots(): void {
+    for (const { slot, pool } of LEASE_SLOTS) {
+      const putItem: cr.AwsSdkCall = {
+        service: 'DynamoDB',
+        action: 'putItem',
+        parameters: {
+          TableName: this.leaseTable.tableName,
+          Item: { slot: { S: slot }, pool: { S: pool } },
+          ConditionExpression: 'attribute_not_exists(slot)',
+        },
+        physicalResourceId: cr.PhysicalResourceId.of(`lease-slot-${slot}`),
+        ignoreErrorCodesMatching: 'ConditionalCheckFailedException',
+      };
+      new cr.AwsCustomResource(this, `LeaseSlot-${slot}`, {
+        onCreate: putItem,
+        onUpdate: putItem,
+        installLatestAwsSdk: false,
+        policy: cr.AwsCustomResourcePolicy.fromStatements([
+          new iam.PolicyStatement({ actions: ['dynamodb:PutItem'], resources: [this.leaseTable.tableArn] }),
+        ]),
+      });
+    }
+  }
+
   private publishExport(name: string, value: string): void {
     new CfnOutput(this, name.replace(/[^A-Za-z0-9]/g, ''), { value, exportName: name });
   }
@@ -220,8 +252,8 @@ export class SharedStack extends Stack {
       },
       environmentVariables: {
         ARTIFACT_BUCKET: { value: this.artifactBucket.bucketName },
-        ALB_DNS: { value: this.alb.loadBalancerDnsName },
         AWS_REGION: { value: Aws.REGION },
+        ...(spec.inVpc ? { ALB_DNS: { value: this.alb.loadBalancerDnsName } } : {}),
       },
       logging: { cloudWatch: { logGroup } },
       timeout: BUILD_TIMEOUT,
@@ -254,6 +286,10 @@ export class SharedStack extends Stack {
     for (const repository of repositories) {
       repository.grantPullPush(project);
     }
+    // DescribeImages lets the build skip pushing a tree SHA that already exists (tags are immutable).
+    project.addToRolePolicy(
+      new iam.PolicyStatement({ actions: ['ecr:DescribeImages'], resources: repositories.map((r) => r.repositoryArn) }),
+    );
   }
 
   private grantDeploy(project: codebuild.Project, repositories: ecr.Repository[], scope: DeployScope): void {
@@ -296,7 +332,10 @@ export class SharedStack extends Stack {
       }),
     );
     project.addToRolePolicy(
-      new iam.PolicyStatement({ actions: ['ecr:DescribeImages'], resources: repositories.map((r) => r.repositoryArn) }),
+      new iam.PolicyStatement({
+        actions: ['ecr:DescribeImages', 'ecr:BatchGetImage', 'ecr:DescribeRepositories'],
+        resources: repositories.map((r) => r.repositoryArn),
+      }),
     );
   }
 
@@ -349,16 +388,18 @@ export class SharedStack extends Stack {
       }),
     );
     if (spec.leases) {
-      this.leaseTable.grant(
-        role,
-        'dynamodb:GetItem',
-        'dynamodb:PutItem',
-        'dynamodb:UpdateItem',
-        'dynamodb:DeleteItem',
-        'dynamodb:Query',
-        'dynamodb:Scan',
+      this.leaseTable.grant(role, 'dynamodb:GetItem', 'dynamodb:UpdateItem', 'dynamodb:Query', 'dynamodb:Scan');
+    }
+    if (spec.ciState) {
+      role.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ['ssm:GetParameter'],
+          resources: [this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: `${SSM_PREFIX.slice(1)}*` })],
+        }),
       );
-      role.addToPolicy(this.readShopParameters());
+      role.addToPolicy(
+        new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [this.artifactBucket.arnForObjects('timings/*')] }),
+      );
     }
     return role;
   }

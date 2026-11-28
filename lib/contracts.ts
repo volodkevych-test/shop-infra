@@ -22,6 +22,12 @@ export const SSM_ALB_DNS = '/shop/alb/dns';
 export const SSM_ARTIFACT_BUCKET = '/shop/artifact-bucket';
 export const SSM_PREFIX = '/shop/';
 
+/** Lease slots seeded into env-leases. Ephemeral slot ids map to env slots 10..19. */
+export const LEASE_SLOTS: readonly { slot: string; pool: 'staging' | 'ephemeral' }[] = [
+  ...[1, 2, 3].map((n) => ({ slot: `staging-${n}`, pool: 'staging' as const })),
+  ...Array.from({ length: 10 }, (_, i) => ({ slot: `eph-${10 + i}`, pool: 'ephemeral' as const })),
+];
+
 /** Stable CloudFormation export names published by the shared stack and imported by env stacks. */
 export const EXPORTS = {
   vpcId: 'shop-shared:VpcId',
@@ -57,8 +63,7 @@ export const PROJECTS: readonly ProjectSpec[] = [
   { name: 'shop-merge', repo: APP_REPO, buildspec: 'ci/buildspecs/merge.yml', privileged: true, inVpc: false },
   { name: 'shop-deploy', repo: APP_REPO, buildspec: 'ci/buildspecs/deploy.yml', privileged: false, inVpc: false },
   { name: 'shop-e2e', repo: APP_REPO, buildspec: 'ci/buildspecs/e2e.yml', privileged: false, inVpc: true },
-  // promote runs the prod smoke suite, which needs to reach the internal ALB
-  { name: 'shop-promote', repo: APP_REPO, buildspec: 'ci/buildspecs/promote.yml', privileged: false, inVpc: true },
+  { name: 'shop-promote', repo: APP_REPO, buildspec: 'ci/buildspecs/promote.yml', privileged: false, inVpc: false },
   { name: 'infra-checks', repo: INFRA_REPO, buildspec: 'ci/buildspecs/checks.yml', privileged: false, inVpc: false },
   { name: 'infra-deploy-env', repo: INFRA_REPO, buildspec: 'ci/buildspecs/deploy-env.yml', privileged: false, inVpc: false },
   { name: 'infra-deploy-prod', repo: INFRA_REPO, buildspec: 'ci/buildspecs/deploy-prod.yml', privileged: false, inVpc: false },
@@ -71,18 +76,21 @@ export interface GitHubRoleSpec {
   readonly repo: RepoName;
   readonly trigger: GitHubTrigger;
   readonly projects: readonly ProjectName[];
-  /** Access to the env-leases table and read access to /shop/* parameters. */
+  /** Read/update access to the env-leases table. */
   readonly leases: boolean;
+  /** Read /shop/* parameters and write timing records to the artifact bucket. */
+  readonly ciState: boolean;
 }
 
 export const GITHUB_ROLES: readonly GitHubRoleSpec[] = [
-  { name: 'gh-shop-pr', repo: APP_REPO, trigger: 'pull_request', projects: ['shop-pr'], leases: false },
+  { name: 'gh-shop-pr', repo: APP_REPO, trigger: 'pull_request', projects: ['shop-pr'], leases: false, ciState: false },
   {
     name: 'gh-shop-preview',
     repo: APP_REPO,
     trigger: 'pull_request',
     projects: ['infra-deploy-env', 'shop-deploy', 'shop-e2e'],
     leases: true,
+    ciState: true,
   },
   {
     name: 'gh-shop-queue',
@@ -90,17 +98,33 @@ export const GITHUB_ROLES: readonly GitHubRoleSpec[] = [
     trigger: 'merge_queue',
     projects: ['shop-merge', 'shop-deploy', 'shop-e2e'],
     leases: true,
+    ciState: true,
   },
-  { name: 'gh-shop-prod', repo: APP_REPO, trigger: 'production', projects: ['shop-promote'], leases: false },
-  { name: 'gh-infra-pr', repo: INFRA_REPO, trigger: 'pull_request', projects: ['infra-checks'], leases: false },
+  {
+    name: 'gh-shop-prod',
+    repo: APP_REPO,
+    trigger: 'production',
+    projects: ['shop-promote', 'shop-e2e'],
+    leases: false,
+    ciState: true,
+  },
+  { name: 'gh-infra-pr', repo: INFRA_REPO, trigger: 'pull_request', projects: ['infra-checks'], leases: false, ciState: false },
   {
     name: 'gh-infra-queue',
     repo: INFRA_REPO,
     trigger: 'merge_queue',
     projects: ['infra-deploy-env', 'shop-e2e'],
     leases: true,
+    ciState: true,
   },
-  { name: 'gh-infra-prod', repo: INFRA_REPO, trigger: 'production', projects: ['infra-deploy-prod'], leases: false },
+  {
+    name: 'gh-infra-prod',
+    repo: INFRA_REPO,
+    trigger: 'production',
+    projects: ['infra-deploy-prod', 'shop-e2e'],
+    leases: false,
+    ciState: true,
+  },
 ];
 
 /** OIDC `sub` claim for a role. Merge-queue subjects contain a per-group suffix, so they need StringLike. */
