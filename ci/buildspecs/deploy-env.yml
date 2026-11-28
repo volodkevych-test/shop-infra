@@ -1,0 +1,19 @@
+# Deploys a non-production env stack. TARGET_ENV: staging-N | eph-pr-<n>; SLOT for ephemeral envs.
+# ACTION=destroy tears down an ephemeral env.
+version: 0.2
+env:
+  shell: bash
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+    commands:
+      - npm ci
+  build:
+    commands:
+      - |
+        if [ "${ACTION:-deploy}" = destroy ]; then
+          ci/scripts/destroy-env.sh "$TARGET_ENV" "$SLOT"
+        else
+          ci/scripts/deploy-env.sh "$TARGET_ENV" "${SLOT:-}"
+        fi
