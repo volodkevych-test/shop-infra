@@ -21,7 +21,12 @@ export interface Ports {
   readonly apiTest: number;
 }
 
-export const DEFAULT_IMAGE_TAG = 'bootstrap';
+/**
+ * Image tag baked into the CloudFormation task definitions. It never changes: services use the
+ * CODE_DEPLOY controller, and CloudFormation cannot update their task definition. Releases register
+ * new task definition revisions outside CloudFormation and roll them out through CodeDeploy.
+ */
+export const BOOTSTRAP_IMAGE_TAG = 'bootstrap';
 
 const BASE_PORT = 10000;
 const PORTS_PER_SLOT = 10;
@@ -30,7 +35,6 @@ const EPHEMERAL_SLOT_MIN = 10;
 const EPHEMERAL_SLOT_MAX = 19;
 const MAX_PR_NUMBER = 999_999;
 const EPHEMERAL_ENV_PATTERN = /^eph-pr-(\d+)$/;
-const IMAGE_TAG_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 
 function assertSlot(slot: number, min: number, max: number): void {
   if (!Number.isInteger(slot) || slot < min || slot > max) {
@@ -91,16 +95,4 @@ export function envFromContext(app: App): EnvConfig | undefined {
     throw new Error(`Env "${envName}" requires -c slot=<${EPHEMERAL_SLOT_MIN}..${EPHEMERAL_SLOT_MAX}>`);
   }
   return ephemeralEnv(Number(match[1]), parseIntegerContext(slot, 'slot'));
-}
-
-export function imageTagFromContext(app: App): string {
-  const tag: unknown = app.node.tryGetContext('imageTag');
-  if (tag === undefined) {
-    return DEFAULT_IMAGE_TAG;
-  }
-  const text = String(tag);
-  if (!IMAGE_TAG_PATTERN.test(text)) {
-    throw new Error(`Invalid imageTag "${text}"`);
-  }
-  return text;
 }

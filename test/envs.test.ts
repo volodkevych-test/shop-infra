@@ -5,7 +5,6 @@ import {
   STATIC_ENVS,
   envFromContext,
   ephemeralEnv,
-  imageTagFromContext,
   ports,
 } from '../config/envs';
 
@@ -84,20 +83,5 @@ describe('envFromContext', () => {
 
   test('unknown env fails', () => {
     expect(() => envFromContext(appWith({ env: 'qa' }))).toThrow(/Unknown env/);
-  });
-});
-
-describe('imageTagFromContext', () => {
-  test('defaults to bootstrap', () => {
-    expect(imageTagFromContext(new App())).toBe('bootstrap');
-  });
-
-  test('accepts a tree sha', () => {
-    const sha = 'a'.repeat(40);
-    expect(imageTagFromContext(new App({ context: { imageTag: sha } }))).toBe(sha);
-  });
-
-  test('rejects invalid tags', () => {
-    expect(() => imageTagFromContext(new App({ context: { imageTag: 'bad tag;rm' } }))).toThrow(/imageTag/);
   });
 });

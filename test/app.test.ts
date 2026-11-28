@@ -40,13 +40,12 @@ describe('app', () => {
     expect(() => synthApp({ env: 'eph-pr-42', slot: '3' })).toThrow(/slot/);
   });
 
-  test('imageTag context selects the image tag', () => {
-    const sha = 'f'.repeat(40);
-    const { envStacks } = synthApp({ imageTag: sha });
+  test('imageTag context is ignored: task definitions always use the bootstrap tag', () => {
+    const { envStacks } = synthApp({ imageTag: 'f'.repeat(40) });
     const images = propsOf(Template.fromStack(envStacks[0]), 'AWS::ECS::TaskDefinition').map((d) =>
       JSON.stringify(d.ContainerDefinitions[0].Image),
     );
-    expect(images.every((i) => i.includes(`:${sha}`))).toBe(true);
+    expect(images.every((i) => i.includes(':bootstrap'))).toBe(true);
   });
 
   test('cdk-nag AwsSolutions reports no unacknowledged findings', () => {

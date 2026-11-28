@@ -1,6 +1,6 @@
 import { App, Validations } from 'aws-cdk-lib';
 import { AwsSolutionsChecks } from 'cdk-nag';
-import { STATIC_ENVS, envFromContext, imageTagFromContext } from '../config/envs';
+import { STATIC_ENVS, envFromContext } from '../config/envs';
 import { SHARED_STACK_NAME, envStackName } from './contracts';
 import { EnvStack } from './env-stack';
 import { applyEnvSuppressions, applySharedSuppressions } from './nag-suppressions';
@@ -23,13 +23,12 @@ export interface BuiltApp {
  */
 export function buildApp(app: App): BuiltApp {
   const env = { region: REGION };
-  const imageTag = imageTagFromContext(app);
   const selected = envFromContext(app);
 
   Validations.of(app).addPlugins(new AwsSolutionsChecks(app, { verbose: true }));
 
   if (selected?.kind === 'ephemeral') {
-    const stack = new EnvStack(app, envStackName(selected.name), { env, envConfig: selected, imageTag });
+    const stack = new EnvStack(app, envStackName(selected.name), { env, envConfig: selected });
     applyEnvSuppressions(stack);
     return { envStacks: [stack] };
   }
@@ -40,7 +39,6 @@ export function buildApp(app: App): BuiltApp {
     const stack = new EnvStack(app, envStackName(envConfig.name), {
       env,
       envConfig,
-      imageTag,
       description: `Shop environment ${envConfig.name}`,
     });
     applyEnvSuppressions(stack);

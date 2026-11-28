@@ -9,7 +9,7 @@ import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
-import { EnvConfig, Ports, ports } from '../config/envs';
+import { BOOTSTRAP_IMAGE_TAG, EnvConfig, Ports, ports } from '../config/envs';
 import {
   API_CONTAINER_PORT,
   API_HEALTH_PATH,
@@ -35,7 +35,6 @@ const ALARM_EVALUATION_PERIODS = 2;
 
 export interface EnvStackProps extends StackProps {
   readonly envConfig: EnvConfig;
-  readonly imageTag: string;
 }
 
 interface ServiceSpec {
@@ -70,13 +69,11 @@ export class EnvStack extends Stack {
   private readonly albSecurityGroup: ec2.ISecurityGroup;
   private readonly codeBuildSecurityGroup: ec2.ISecurityGroup;
   private readonly application: codedeploy.IEcsApplication;
-  private readonly imageTag: string;
 
   constructor(scope: Construct, id: string, props: EnvStackProps) {
     super(scope, id, props);
     const env = props.envConfig;
     this.envConfig = env;
-    this.imageTag = props.imageTag;
     this.ports = ports(env.slot);
     Tags.of(this).add('shop:env', env.name);
 
@@ -201,7 +198,7 @@ export class EnvStack extends Stack {
       containerName: spec.role,
       image: ecs.ContainerImage.fromEcrRepository(
         ecr.Repository.fromRepositoryName(this, `${spec.id}Repository`, spec.repository),
-        this.imageTag,
+        BOOTSTRAP_IMAGE_TAG,
       ),
       portMappings: [{ containerPort: spec.containerPort, protocol: ecs.Protocol.TCP }],
       environment: spec.environment,
