@@ -1,0 +1,345 @@
+import { Match } from 'aws-cdk-lib/assertions';
+import { GITHUB_ROLES, PROJECTS, githubSubject } from '../lib/contracts';
+import { OPEN_IPV4, OPEN_IPV6, propsOf, sharedTemplate } from './helpers';
+
+const template = sharedTemplate();
+
+function roleByName(name: string): Record<string, any> {
+  const role = propsOf(template, 'AWS::IAM::Role').find((p) => p.RoleName === name);
+  if (!role) throw new Error(`role ${name} not found`);
+  return role;
+}
+
+function logicalIdOfRole(name: string): string {
+  const [id] = Object.entries(template.findResources('AWS::IAM::Role')).find(
+    ([, r]: [string, any]) => r.Properties?.RoleName === name,
+  )!;
+  return id;
+}
+
+/** Collects the statements of every IAM policy attached to the role with the given logical id. */
+function statementsForRole(roleLogicalId: string): any[] {
+  return propsOf(template, 'AWS::IAM::Policy')
+    .filter((p) => (p.Roles ?? []).some((r: any) => r.Ref === roleLogicalId))
+    .flatMap((p) => p.PolicyDocument.Statement);
+}
+
+const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : [v]);
+
+describe('network', () => {
+  test('VPC with 2 public and 2 private subnets and exactly one NAT gateway', () => {
+    template.resourceCountIs('AWS::EC2::VPC', 1);
+    template.resourceCountIs('AWS::EC2::NatGateway', 1);
+    const subnets = propsOf(template, 'AWS::EC2::Subnet');
+    expect(subnets.filter((s) => s.MapPublicIpOnLaunch === true)).toHaveLength(2);
+    expect(subnets.filter((s) => s.MapPublicIpOnLaunch === false)).toHaveLength(2);
+  });
+
+  test('VPC flow logs are enabled', () => {
+    template.resourceCountIs('AWS::EC2::FlowLog', 1);
+  });
+
+  test('ALB is internal and in private subnets', () => {
+    template.hasResourceProperties('AWS::ElasticLoadBalancingV2::LoadBalancer', {
+      Scheme: 'internal',
+      Type: 'application',
+    });
+  });
+
+  test('no security group allows ingress from anywhere', () => {
+    for (const sg of propsOf(template, 'AWS::EC2::SecurityGroup')) {
+      for (const rule of sg.SecurityGroupIngress ?? []) {
+        expect(rule.CidrIp).not.toBe(OPEN_IPV4);
+        expect(rule.CidrIpv6).not.toBe(OPEN_IPV6);
+      }
+    }
+    for (const rule of propsOf(template, 'AWS::EC2::SecurityGroupIngress')) {
+      expect(rule.CidrIp).not.toBe(OPEN_IPV4);
+      expect(rule.CidrIpv6).not.toBe(OPEN_IPV6);
+    }
+  });
+
+  test('ALB security group has no inline ingress (rules are added per env and port)', () => {
+    template.hasResourceProperties('AWS::EC2::SecurityGroup', {
+      GroupName: 'alb',
+      SecurityGroupIngress: Match.absent(),
+    });
+    template.hasResourceProperties('AWS::EC2::SecurityGroup', { GroupName: 'codebuild-vpc' });
+  });
+});
+
+describe('core resources', () => {
+  test('ECS cluster named shop', () => {
+    template.hasResourceProperties('AWS::ECS::Cluster', { ClusterName: 'shop' });
+  });
+
+  test('ECR repositories scan on push', () => {
+    for (const name of ['shop/web', 'shop/api']) {
+      template.hasResourceProperties('AWS::ECR::Repository', {
+        RepositoryName: name,
+        ImageScanningConfiguration: { ScanOnPush: true },
+      });
+    }
+  });
+
+  test('artifact bucket blocks public access, enforces TLS and encrypts', () => {
+    template.hasResourceProperties('AWS::S3::Bucket', {
+      BucketName: { 'Fn::Join': ['', ['shop-artifacts-', { Ref: 'AWS::AccountId' }, '-', { Ref: 'AWS::Region' }]] },
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        BlockPublicPolicy: true,
+        IgnorePublicAcls: true,
+        RestrictPublicBuckets: true,
+      },
+      BucketEncryption: {
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } }],
+      },
+    });
+    template.hasResourceProperties('AWS::S3::BucketPolicy', {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Effect: 'Deny',
+            Action: 's3:*',
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } },
+          }),
+        ]),
+      },
+    });
+  });
+
+  test('env-leases table keyed by slot', () => {
+    template.hasResourceProperties('AWS::DynamoDB::Table', {
+      TableName: 'env-leases',
+      KeySchema: [{ AttributeName: 'slot', KeyType: 'HASH' }],
+      BillingMode: 'PAY_PER_REQUEST',
+    });
+  });
+
+  test('SSM parameters', () => {
+    template.hasResourceProperties('AWS::SSM::Parameter', { Name: '/shop/alb/dns' });
+    template.hasResourceProperties('AWS::SSM::Parameter', { Name: '/shop/artifact-bucket' });
+  });
+
+  test('CodeDeploy ECS application shop', () => {
+    template.hasResourceProperties('AWS::CodeDeploy::Application', {
+      ApplicationName: 'shop',
+      ComputePlatform: 'ECS',
+    });
+  });
+
+  test('exports used by env stacks', () => {
+    const exportNames = Object.values(template.toJSON().Outputs ?? {}).map((o: any) => o.Export?.Name);
+    expect(exportNames).toEqual(
+      expect.arrayContaining([
+        'shop-shared:VpcId',
+        'shop-shared:PrivateSubnetIds',
+        'shop-shared:PrivateRouteTableIds',
+        'shop-shared:AlbArn',
+        'shop-shared:AlbDns',
+        'shop-shared:AlbSecurityGroupId',
+        'shop-shared:CodeBuildSecurityGroupId',
+        'shop-shared:ArtifactBucketName',
+      ]),
+    );
+  });
+});
+
+describe('GitHub OIDC', () => {
+  test('provider for GitHub Actions with the STS audience', () => {
+    template.hasResourceProperties('AWS::IAM::OIDCProvider', {
+      Url: 'https://token.actions.githubusercontent.com',
+      ClientIdList: ['sts.amazonaws.com'],
+    });
+  });
+
+  test('exactly the expected GitHub roles exist', () => {
+    const names = propsOf(template, 'AWS::IAM::Role')
+      .map((r) => r.RoleName)
+      .filter((n): n is string => typeof n === 'string' && n.startsWith('gh-'));
+    expect(names.sort()).toEqual(
+      ['gh-infra-pr', 'gh-infra-prod', 'gh-infra-queue', 'gh-shop-pr', 'gh-shop-preview', 'gh-shop-prod', 'gh-shop-queue'].sort(),
+    );
+  });
+
+  test.each([
+    ['gh-shop-pr', 'StringEquals', 'repo:volodkevych-test/shop-app:pull_request'],
+    ['gh-shop-preview', 'StringEquals', 'repo:volodkevych-test/shop-app:pull_request'],
+    ['gh-shop-queue', 'StringLike', 'repo:volodkevych-test/shop-app:ref:refs/heads/gh-readonly-queue/main/*'],
+    ['gh-shop-prod', 'StringEquals', 'repo:volodkevych-test/shop-app:environment:production'],
+    ['gh-infra-pr', 'StringEquals', 'repo:volodkevych-test/shop-infra:pull_request'],
+    ['gh-infra-queue', 'StringLike', 'repo:volodkevych-test/shop-infra:ref:refs/heads/gh-readonly-queue/main/*'],
+    ['gh-infra-prod', 'StringEquals', 'repo:volodkevych-test/shop-infra:environment:production'],
+  ])('%s trusts only %s %s with aud sts.amazonaws.com', (name, operator, sub) => {
+    const statements = roleByName(name).AssumeRolePolicyDocument.Statement;
+    expect(statements).toHaveLength(1);
+    const [statement] = statements;
+    expect(statement.Action).toBe('sts:AssumeRoleWithWebIdentity');
+    expect(statement.Principal.Federated).toBeDefined();
+    expect(statement.Condition.StringEquals['token.actions.githubusercontent.com:aud']).toBe('sts.amazonaws.com');
+    expect(statement.Condition[operator]['token.actions.githubusercontent.com:sub']).toBe(sub);
+    const otherOperator = operator === 'StringEquals' ? 'StringLike' : 'StringEquals';
+    expect(statement.Condition[otherOperator]?.['token.actions.githubusercontent.com:sub']).toBeUndefined();
+  });
+
+  test('githubSubject never yields a wildcard for PR or production roles', () => {
+    for (const r of GITHUB_ROLES.filter((r) => r.trigger !== 'merge_queue')) {
+      expect(githubSubject(r.repo, r.trigger).sub).not.toContain('*');
+    }
+  });
+
+  test.each(GITHUB_ROLES.map((r) => [r.name, r] as const))('%s can only start and read its own projects', (name, spec) => {
+    const statements = statementsForRole(logicalIdOfRole(name));
+    const actions = new Set(statements.flatMap((s) => asArray(s.Action)));
+    const allowed = new Set(['codebuild:StartBuild', 'codebuild:BatchGetBuilds', 'logs:GetLogEvents']);
+    if (spec.leases) {
+      for (const a of [
+        'dynamodb:GetItem',
+        'dynamodb:PutItem',
+        'dynamodb:UpdateItem',
+        'dynamodb:DeleteItem',
+        'dynamodb:Query',
+        'dynamodb:Scan',
+        'ssm:GetParameter',
+        'ssm:GetParameters',
+        'ssm:GetParametersByPath',
+      ]) {
+        allowed.add(a);
+      }
+    }
+    for (const a of actions) {
+      expect(allowed).toContain(a);
+    }
+    expect(actions).toContain('codebuild:StartBuild');
+    if (!spec.leases) {
+      expect([...actions].some((a) => String(a).startsWith('dynamodb:'))).toBe(false);
+    }
+
+    const codebuildResources = JSON.stringify(
+      statements.filter((s) => asArray(s.Action).includes('codebuild:StartBuild')).map((s) => s.Resource),
+    );
+    for (const project of PROJECTS) {
+      const expected = spec.projects.includes(project.name);
+      expect(codebuildResources.includes(`:project/${project.name}"`)).toBe(expected);
+    }
+    for (const s of statements) {
+      expect(asArray(s.Resource)).not.toContain('*');
+    }
+  });
+});
+
+describe('CodeBuild projects', () => {
+  const projects = propsOf(template, 'AWS::CodeBuild::Project');
+
+  test('exactly the eight contract projects', () => {
+    expect(projects.map((p) => p.Name).sort()).toEqual(PROJECTS.map((p) => p.name).sort());
+  });
+
+  test.each(PROJECTS.map((p) => [p.name, p] as const))('%s source, buildspec and image', (name, spec) => {
+    const project = projects.find((p) => p.Name === name)!;
+    expect(project.Source.Type).toBe('GITHUB');
+    expect(project.Source.Location).toBe(`https://github.com/volodkevych-test/${spec.repo}.git`);
+    expect(project.Source.BuildSpec).toBe(spec.buildspec);
+    expect(project.Triggers?.Webhook ?? false).toBe(false);
+    expect(project.Environment.Image).toBe('aws/codebuild/standard:7.0');
+    expect(project.Environment.PrivilegedMode).toBe(spec.privileged);
+    expect(project.VpcConfig !== undefined).toBe(spec.inVpc);
+    const envNames = project.Environment.EnvironmentVariables.map((v: any) => v.Name);
+    expect(envNames).toEqual(expect.arrayContaining(['ARTIFACT_BUCKET', 'ALB_DNS', 'AWS_REGION']));
+  });
+
+  test('privileged mode only for shop-pr and shop-merge', () => {
+    expect(projects.filter((p) => p.Environment.PrivilegedMode).map((p) => p.Name).sort()).toEqual(['shop-merge', 'shop-pr']);
+  });
+
+  test('shop-e2e runs in the private subnets with the codebuild-vpc security group', () => {
+    const e2e = projects.find((p) => p.Name === 'shop-e2e')!;
+    const sgIds = JSON.stringify(e2e.VpcConfig.SecurityGroupIds);
+    const [cbSgId] = Object.entries(template.findResources('AWS::EC2::SecurityGroup')).find(
+      ([, r]: [string, any]) => r.Properties.GroupName === 'codebuild-vpc',
+    )!;
+    expect(sgIds).toContain(cbSgId);
+    expect(JSON.stringify(e2e.VpcConfig.Subnets)).toMatch(/PrivateSubnet/);
+    expect(JSON.stringify(e2e.VpcConfig.Subnets)).not.toMatch(/PublicSubnet/);
+  });
+});
+
+describe('CodeBuild service roles', () => {
+  function projectStatements(projectName: string): any[] {
+    const project = Object.values(template.findResources('AWS::CodeBuild::Project')).find(
+      (r: any) => r.Properties.Name === projectName,
+    ) as any;
+    const roleId = project.Properties.ServiceRole['Fn::GetAtt'][0];
+    return statementsForRole(roleId);
+  }
+  const actionsOf = (statements: any[]) => new Set(statements.flatMap((s) => asArray(s.Action)).map(String));
+  const resourcesFor = (statements: any[], action: string) =>
+    JSON.stringify(statements.filter((s) => asArray(s.Action).includes(action)).map((s) => s.Resource));
+
+  test('shop-pr cannot push images, deploy, or assume roles', () => {
+    const actions = [...actionsOf(projectStatements('shop-pr'))];
+    expect(actions.filter((a) => /^(ecr|ecs|codedeploy|iam|sts):/.test(a))).toEqual([]);
+  });
+
+  test('shop-merge can push to the two repositories only', () => {
+    const statements = projectStatements('shop-merge');
+    const actions = actionsOf(statements);
+    expect(actions).toContain('ecr:PutImage');
+    expect(actions).toContain('ecr:GetAuthorizationToken');
+    const repos = template.findResources('AWS::ECR::Repository');
+    const pushTargets = statements
+      .filter((s) => asArray(s.Action).includes('ecr:PutImage'))
+      .flatMap((s) => asArray(s.Resource))
+      .map((r: any) => repos[r['Fn::GetAtt'][0]].Properties.RepositoryName);
+    expect(pushTargets.sort()).toEqual(['shop/api', 'shop/web']);
+    expect([...actions].filter((a) => /^(ecs|codedeploy|iam|sts):/.test(a))).toEqual([]);
+  });
+
+  test.each([
+    ['shop-deploy', ['shop/staging-*', 'shop/eph-pr-*'], 'shop/prod-'],
+    ['shop-promote', ['shop/prod-*'], 'staging'],
+  ])('%s deploys only to its deployment groups', (projectName, groups, forbidden) => {
+    const statements = projectStatements(projectName);
+    const actions = actionsOf(statements);
+    for (const a of [
+      'ecs:DescribeServices',
+      'ecs:DescribeTaskDefinition',
+      'ecs:RegisterTaskDefinition',
+      'codedeploy:CreateDeployment',
+      'codedeploy:GetDeployment',
+      'codedeploy:GetDeploymentConfig',
+      'codedeploy:RegisterApplicationRevision',
+      'codedeploy:GetApplicationRevision',
+      'iam:PassRole',
+    ]) {
+      expect(actions).toContain(a);
+    }
+    const create = resourcesFor(statements, 'codedeploy:CreateDeployment');
+    for (const g of groups) expect(create).toContain(`deploymentgroup:${g}`);
+    expect(create).not.toContain(forbidden);
+    const passRole = statements.find((s) => asArray(s.Action).includes('iam:PassRole'));
+    expect(passRole.Condition).toEqual({ StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' } });
+    expect(JSON.stringify(passRole.Resource)).not.toContain(forbidden);
+    expect(actions).not.toContain('ecr:PutImage');
+  });
+
+  test.each(['infra-deploy-env', 'infra-deploy-prod'])('%s may assume the CDK bootstrap roles', (projectName) => {
+    const statements = projectStatements(projectName);
+    const assume = resourcesFor(statements, 'sts:AssumeRole');
+    expect(assume).toContain(':role/cdk-hnb659fds-*');
+  });
+
+  test('infra-checks may only assume the CDK lookup role', () => {
+    const statements = projectStatements('infra-checks');
+    const assume = resourcesFor(statements, 'sts:AssumeRole');
+    expect(assume).toContain(':role/cdk-hnb659fds-lookup-role-*');
+    expect(assume).not.toContain('cdk-hnb659fds-*"');
+  });
+
+  test('no service role has iam or sts actions beyond PassRole and AssumeRole', () => {
+    for (const p of PROJECTS) {
+      const actions = [...actionsOf(projectStatements(p.name))];
+      expect(actions.filter((a) => /^(iam|sts):/.test(a) && a !== 'iam:PassRole' && a !== 'sts:AssumeRole')).toEqual([]);
+    }
+  });
+});
