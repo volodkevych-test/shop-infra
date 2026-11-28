@@ -182,13 +182,12 @@ describe('GitHub OIDC', () => {
       .map((r) => r.RoleName)
       .filter((n): n is string => typeof n === 'string' && n.startsWith('gh-'));
     expect(names.sort()).toEqual(
-      ['gh-infra-pr', 'gh-infra-prod', 'gh-infra-queue', 'gh-shop-pr', 'gh-shop-preview', 'gh-shop-prod', 'gh-shop-queue'].sort(),
+      ['gh-infra-pr', 'gh-infra-prod', 'gh-infra-queue', 'gh-shop-pr', 'gh-shop-prod', 'gh-shop-queue'].sort(),
     );
   });
 
   test.each([
     ['gh-shop-pr', 'StringEquals', 'repo:volodkevych-test/shop-app:pull_request'],
-    ['gh-shop-preview', 'StringEquals', 'repo:volodkevych-test/shop-app:pull_request'],
     ['gh-shop-queue', 'StringLike', 'repo:volodkevych-test/shop-app:ref:refs/heads/gh-readonly-queue/main/*'],
     ['gh-shop-prod', 'StringEquals', 'repo:volodkevych-test/shop-app:environment:production'],
     ['gh-infra-pr', 'StringEquals', 'repo:volodkevych-test/shop-infra:pull_request'],

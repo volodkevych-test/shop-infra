@@ -85,14 +85,6 @@ export interface GitHubRoleSpec {
 export const GITHUB_ROLES: readonly GitHubRoleSpec[] = [
   { name: 'gh-shop-pr', repo: APP_REPO, trigger: 'pull_request', projects: ['shop-pr'], leases: false, ciState: false },
   {
-    name: 'gh-shop-preview',
-    repo: APP_REPO,
-    trigger: 'pull_request',
-    projects: ['infra-deploy-env', 'shop-deploy', 'shop-e2e'],
-    leases: true,
-    ciState: true,
-  },
-  {
     name: 'gh-shop-queue',
     repo: APP_REPO,
     trigger: 'merge_queue',
