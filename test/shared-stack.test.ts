@@ -205,6 +205,17 @@ describe('GitHub OIDC', () => {
     expect(statement.Condition[otherOperator]?.['token.actions.githubusercontent.com:sub']).toBeUndefined();
   });
 
+  test.each([
+    ['gh-shop-pr', 3600],
+    ['gh-shop-queue', 7200],
+    ['gh-shop-prod', 3600],
+    ['gh-infra-pr', 3600],
+    ['gh-infra-queue', 7200],
+    ['gh-infra-prod', 3600],
+  ])('%s max session duration is %d seconds', (name, seconds) => {
+    expect(roleByName(name).MaxSessionDuration).toBe(seconds);
+  });
+
   test('githubSubject never yields a wildcard for PR or production roles', () => {
     for (const r of GITHUB_ROLES.filter((r) => r.trigger !== 'merge_queue')) {
       expect(githubSubject(r.repo, r.trigger).sub).not.toContain('*');

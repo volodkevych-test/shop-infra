@@ -44,6 +44,8 @@ const ECR_IMAGES_TO_KEEP = 200;
 const REPORT_RETENTION = Duration.days(90);
 const BUILD_TIMEOUT = Duration.minutes(60);
 const GITHUB_ROLE_SESSION = Duration.hours(1);
+// Merge-queue workflows hold one session across build, deploy and E2E (they request 5400s).
+const GITHUB_QUEUE_ROLE_SESSION = Duration.hours(2);
 const CDK_QUALIFIER = 'hnb659fds';
 const ARTIFACT_PREFIXES = ['timings/', 'reports/'];
 
@@ -363,7 +365,7 @@ export class SharedStack extends Stack {
       roleName: spec.name,
       description: `GitHub Actions role for ${spec.repo} (${spec.trigger})`,
       assumedBy: new iam.WebIdentityPrincipal(provider.oidcProviderArn, conditions),
-      maxSessionDuration: GITHUB_ROLE_SESSION,
+      maxSessionDuration: spec.trigger === 'merge_queue' ? GITHUB_QUEUE_ROLE_SESSION : GITHUB_ROLE_SESSION,
     });
 
     role.addToPolicy(
