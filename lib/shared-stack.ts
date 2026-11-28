@@ -165,7 +165,6 @@ export class SharedStack extends Stack {
     this.grantMergePush(projects['shop-merge'], repositories);
     this.grantDeploy(projects['shop-deploy'], repositories, NON_PROD_SCOPE);
     this.grantDeploy(projects['shop-promote'], repositories, PROD_SCOPE);
-    this.grantAssumeCdkRoles(projects['infra-checks'], `cdk-${CDK_QUALIFIER}-lookup-role-*`);
     this.grantAssumeCdkRoles(projects['infra-deploy-env'], `cdk-${CDK_QUALIFIER}-*`);
     this.grantAssumeCdkRoles(projects['infra-deploy-prod'], `cdk-${CDK_QUALIFIER}-*`);
 

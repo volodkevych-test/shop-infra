@@ -438,11 +438,9 @@ describe('CodeBuild service roles', () => {
     expect(assume).toContain(':role/cdk-hnb659fds-*');
   });
 
-  test('infra-checks may only assume the CDK lookup role', () => {
-    const statements = projectStatements('infra-checks');
-    const assume = resourcesFor(statements, 'sts:AssumeRole');
-    expect(assume).toContain(':role/cdk-hnb659fds-lookup-role-*');
-    expect(assume).not.toContain('cdk-hnb659fds-*"');
+  test('infra-checks cannot assume any role or read AWS (PR code runs there)', () => {
+    const actions = [...actionsOf(projectStatements('infra-checks'))];
+    expect(actions.filter((a) => /^(sts|iam|cloudformation|ec2|ecs|ecr|codedeploy|dynamodb):/.test(a))).toEqual([]);
   });
 
   test('no service role has iam or sts actions beyond PassRole and AssumeRole', () => {
