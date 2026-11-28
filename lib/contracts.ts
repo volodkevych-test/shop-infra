@@ -1,0 +1,117 @@
+/** Names and identifiers shared with the CI scripts and the application repo. */
+
+export const GITHUB_ORG = 'volodkevych-test';
+export const APP_REPO = 'shop-app';
+export const INFRA_REPO = 'shop-infra';
+export type RepoName = typeof APP_REPO | typeof INFRA_REPO;
+
+export const SHARED_STACK_NAME = 'shop-shared';
+export const envStackName = (env: string): string => `shop-env-${env}`;
+
+export const CLUSTER_NAME = 'shop';
+export const CODEDEPLOY_APP_NAME = 'shop';
+export const WEB_REPOSITORY = 'shop/web';
+export const API_REPOSITORY = 'shop/api';
+export const LEASE_TABLE_NAME = 'env-leases';
+export const WEB_CONTAINER_PORT = 3000;
+export const API_CONTAINER_PORT = 8080;
+export const WEB_HEALTH_PATH = '/api/health';
+export const API_HEALTH_PATH = '/health';
+
+export const SSM_ALB_DNS = '/shop/alb/dns';
+export const SSM_ARTIFACT_BUCKET = '/shop/artifact-bucket';
+export const SSM_PREFIX = '/shop/';
+
+/** Stable CloudFormation export names published by the shared stack and imported by env stacks. */
+export const EXPORTS = {
+  vpcId: 'shop-shared:VpcId',
+  privateSubnetIds: 'shop-shared:PrivateSubnetIds',
+  privateRouteTableIds: 'shop-shared:PrivateRouteTableIds',
+  albArn: 'shop-shared:AlbArn',
+  albDns: 'shop-shared:AlbDns',
+  albSecurityGroupId: 'shop-shared:AlbSecurityGroupId',
+  codeBuildSecurityGroupId: 'shop-shared:CodeBuildSecurityGroupId',
+  artifactBucketName: 'shop-shared:ArtifactBucketName',
+} as const;
+
+export type ProjectName =
+  | 'shop-pr'
+  | 'shop-merge'
+  | 'shop-deploy'
+  | 'shop-e2e'
+  | 'shop-promote'
+  | 'infra-checks'
+  | 'infra-deploy-env'
+  | 'infra-deploy-prod';
+
+export interface ProjectSpec {
+  readonly name: ProjectName;
+  readonly repo: RepoName;
+  readonly buildspec: string;
+  readonly privileged: boolean;
+  readonly inVpc: boolean;
+}
+
+export const PROJECTS: readonly ProjectSpec[] = [
+  { name: 'shop-pr', repo: APP_REPO, buildspec: 'ci/buildspecs/pr.yml', privileged: true, inVpc: false },
+  { name: 'shop-merge', repo: APP_REPO, buildspec: 'ci/buildspecs/merge.yml', privileged: true, inVpc: false },
+  { name: 'shop-deploy', repo: APP_REPO, buildspec: 'ci/buildspecs/deploy.yml', privileged: false, inVpc: false },
+  { name: 'shop-e2e', repo: APP_REPO, buildspec: 'ci/buildspecs/e2e.yml', privileged: false, inVpc: true },
+  // promote runs the prod smoke suite, which needs to reach the internal ALB
+  { name: 'shop-promote', repo: APP_REPO, buildspec: 'ci/buildspecs/promote.yml', privileged: false, inVpc: true },
+  { name: 'infra-checks', repo: INFRA_REPO, buildspec: 'ci/buildspecs/checks.yml', privileged: false, inVpc: false },
+  { name: 'infra-deploy-env', repo: INFRA_REPO, buildspec: 'ci/buildspecs/deploy-env.yml', privileged: false, inVpc: false },
+  { name: 'infra-deploy-prod', repo: INFRA_REPO, buildspec: 'ci/buildspecs/deploy-prod.yml', privileged: false, inVpc: false },
+];
+
+export type GitHubTrigger = 'pull_request' | 'merge_queue' | 'production';
+
+export interface GitHubRoleSpec {
+  readonly name: string;
+  readonly repo: RepoName;
+  readonly trigger: GitHubTrigger;
+  readonly projects: readonly ProjectName[];
+  /** Access to the env-leases table and read access to /shop/* parameters. */
+  readonly leases: boolean;
+}
+
+export const GITHUB_ROLES: readonly GitHubRoleSpec[] = [
+  { name: 'gh-shop-pr', repo: APP_REPO, trigger: 'pull_request', projects: ['shop-pr'], leases: false },
+  {
+    name: 'gh-shop-preview',
+    repo: APP_REPO,
+    trigger: 'pull_request',
+    projects: ['infra-deploy-env', 'shop-deploy', 'shop-e2e'],
+    leases: true,
+  },
+  {
+    name: 'gh-shop-queue',
+    repo: APP_REPO,
+    trigger: 'merge_queue',
+    projects: ['shop-merge', 'shop-deploy', 'shop-e2e'],
+    leases: true,
+  },
+  { name: 'gh-shop-prod', repo: APP_REPO, trigger: 'production', projects: ['shop-promote'], leases: false },
+  { name: 'gh-infra-pr', repo: INFRA_REPO, trigger: 'pull_request', projects: ['infra-checks'], leases: false },
+  {
+    name: 'gh-infra-queue',
+    repo: INFRA_REPO,
+    trigger: 'merge_queue',
+    projects: ['infra-deploy-env', 'shop-e2e'],
+    leases: true,
+  },
+  { name: 'gh-infra-prod', repo: INFRA_REPO, trigger: 'production', projects: ['infra-deploy-prod'], leases: false },
+];
+
+/** OIDC `sub` claim for a role. Merge-queue subjects contain a per-group suffix, so they need StringLike. */
+export function githubSubject(repo: RepoName, trigger: GitHubTrigger): { operator: 'StringEquals' | 'StringLike'; sub: string } {
+  const prefix = `repo:${GITHUB_ORG}/${repo}`;
+  switch (trigger) {
+    case 'pull_request':
+      return { operator: 'StringEquals', sub: `${prefix}:pull_request` };
+    case 'merge_queue':
+      return { operator: 'StringLike', sub: `${prefix}:ref:refs/heads/gh-readonly-queue/main/*` };
+    case 'production':
+      return { operator: 'StringEquals', sub: `${prefix}:environment:production` };
+  }
+}
