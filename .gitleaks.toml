@@ -1,0 +1,14 @@
+# Scan sources only; generated build output and installed dependencies are not committed.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated and third-party directories"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)cdk\.out/''',
+  '''(^|/)dist/''',
+  '''(^|/)reports/''',
+  '''(^|/)test-results/''',
+  '''(^|/)\.turbo/''',
+]
