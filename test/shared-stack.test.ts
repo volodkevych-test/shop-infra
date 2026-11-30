@@ -174,6 +174,11 @@ describe('core resources', () => {
   });
 });
 
+test('prod and queue roles can take leases; PR roles cannot', () => {
+  const withLeases = GITHUB_ROLES.filter((r) => r.leases).map((r) => r.name).sort();
+  expect(withLeases).toEqual(['gh-infra-prod', 'gh-infra-queue', 'gh-shop-prod', 'gh-shop-queue']);
+});
+
 describe('lease table seeding', () => {
   const seeds = Object.values(template.findResources('Custom::AWS')).map((r: any) => r.Properties);
   const calls = seeds.map((p) => ({
@@ -182,14 +187,14 @@ describe('lease table seeding', () => {
   }));
 
   test('one conditional put per slot, on create and update', () => {
-    expect(seeds).toHaveLength(13);
-    for (const slot of ['staging-1', 'staging-2', 'staging-3', ...Array.from({ length: 10 }, (_, i) => `eph-${10 + i}`)]) {
+    expect(seeds).toHaveLength(14);
+    for (const slot of ['prod', 'staging-1', 'staging-2', 'staging-3', ...Array.from({ length: 10 }, (_, i) => `eph-${10 + i}`)]) {
       const call = calls.find((c) => c.create.includes(`\\"S\\":\\"${slot}\\"`));
       expect(call).toBeDefined();
       expect(call!.update).toBe(call!.create);
       expect(call!.create).toContain('attribute_not_exists(slot)');
       expect(call!.create).toContain('ConditionalCheckFailedException');
-      expect(call!.create).toContain(slot.startsWith('staging') ? 'staging' : 'ephemeral');
+      expect(call!.create).toContain(slot === 'prod' ? '\\"S\\":\\"prod\\"' : slot.startsWith('staging') ? 'staging' : 'ephemeral');
       expect(call!.create).not.toContain('holder');
     }
     for (const p of seeds) expect(p.Delete).toBeUndefined();

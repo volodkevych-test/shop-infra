@@ -51,8 +51,14 @@ groups (`<project>-*`, e.g. `shop-pr-unit-tests`, `shop-e2e-e2e-tests`).
 
 ### Lease table
 
-`env-leases` is seeded by the shared stack with one row per slot: `staging-1..3` (`pool=staging`) and
-`eph-10..eph-19` (`pool=ephemeral`). The seed is a conditional put (`attribute_not_exists(slot)`) on
+`env-leases` is seeded by the shared stack with one row per slot: `prod` (`pool=prod`), `staging-1..3`
+(`pool=staging`) and `eph-10..eph-19` (`pool=ephemeral`).
+
+- Merge-queue runs lease one staging slot for their deploy and end-to-end tests.
+- `prod` is a cross-repository lock, because GitHub concurrency groups cannot span repositories. The app
+  release takes it before promoting. The infra release takes it before deploying.
+- The infra release also drains the staging pool (takes every staging slot) before deploying
+  `shop-shared`, so shared resources never change under a running test. The seed is a conditional put (`attribute_not_exists(slot)`) on
 create and update, so redeploying the stack never overwrites a live lease, and rows are kept when the
 stack is deleted.
 

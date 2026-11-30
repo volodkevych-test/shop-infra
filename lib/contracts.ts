@@ -24,8 +24,13 @@ export const SSM_ALB_DNS = '/shop/alb/dns';
 export const SSM_ARTIFACT_BUCKET = '/shop/artifact-bucket';
 export const SSM_PREFIX = '/shop/';
 
-/** Lease slots seeded into env-leases. Ephemeral slot ids map to env slots 10..19. */
-export const LEASE_SLOTS: readonly { slot: string; pool: 'staging' | 'ephemeral' }[] = [
+/**
+ * Lease slots seeded into env-leases. Ephemeral slot ids map to env slots 10..19.
+ * `prod` is a cross-repo lock: GitHub concurrency groups cannot span repositories, so both
+ * release workflows take it before changing production.
+ */
+export const LEASE_SLOTS: readonly { slot: string; pool: 'prod' | 'staging' | 'ephemeral' }[] = [
+  { slot: 'prod', pool: 'prod' },
   ...[1, 2, 3].map((n) => ({ slot: `staging-${n}`, pool: 'staging' as const })),
   ...Array.from({ length: 10 }, (_, i) => ({ slot: `eph-${10 + i}`, pool: 'ephemeral' as const })),
 ];
@@ -118,7 +123,7 @@ export const GITHUB_ROLES: readonly GitHubRoleSpec[] = [
     repo: APP_REPO,
     trigger: 'production',
     projects: ['shop-promote', 'shop-smoke-prod'],
-    leases: false,
+    leases: true,
     ciState: true,
   },
   { name: 'gh-infra-pr', repo: INFRA_REPO, trigger: 'pull_request', projects: ['infra-checks'], leases: false, ciState: false },
@@ -135,7 +140,7 @@ export const GITHUB_ROLES: readonly GitHubRoleSpec[] = [
     repo: INFRA_REPO,
     trigger: 'production',
     projects: ['infra-deploy-prod'],
-    leases: false,
+    leases: true,
     ciState: true,
   },
 ];
