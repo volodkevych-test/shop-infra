@@ -1,6 +1,9 @@
-# Deploys the shared and production infrastructure for every change merged to main, in order.
-# Before deploying it drains the staging pool (shared resources must not change under running
-# tests) and takes the production lock shared with application releases.
+# Releases every change merged to main: staging first, then production.
+#   1. Drain the staging pool, so nothing changes under running tests.
+#   2. Deploy the shared stack, then every staging environment, and smoke-test staging.
+#   3. Take the production lock (shared with application releases), deploy prod, smoke-test prod.
+# The shared stack (network, load balancer, CI) exists once per account, so it reaches staging and
+# prod together; only the environment stacks are staged.
 name: release
 
 on:
@@ -18,11 +21,12 @@ permissions:
 
 env:
   AWS_REGION: us-west-2
+  APP_REPO_URL: https://github.com/${{ github.repository_owner }}/shop-app.git
 
 jobs:
-  production:
+  release:
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 115
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,21 +46,63 @@ jobs:
         run: |
           holder="${GITHUB_REPOSITORY}/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
           echo "holder=$holder" >> "$GITHUB_OUTPUT"
-          slots=$(LEASE_STATS_FILE="$GITHUB_STEP_SUMMARY" shop-app/ci/scripts/lease-all.sh staging "$holder" 6000 2400)
+          slots=$(LEASE_STATS_FILE="$GITHUB_STEP_SUMMARY" shop-app/ci/scripts/lease-all.sh staging "$holder" 5400 1800)
           echo "slots=$slots" >> "$GITHUB_OUTPUT"
+      - name: Deploy shared stack
+        uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
+        env:
+          STAGE: shared
+        with:
+          project-name: infra-deploy-prod
+          env-vars-for-codebuild: STAGE
+          hide-cloudwatch-logs: true
+      - name: Deploy staging environments
+        uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
+        env:
+          STAGE: staging
+        with:
+          project-name: infra-deploy-prod
+          env-vars-for-codebuild: STAGE
+          hide-cloudwatch-logs: true
+      - name: Smoke-test staging
+        uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
+        env:
+          TARGET_ENV: staging-1
+          SUITE: smoke
+        with:
+          project-name: shop-e2e
+          source-location-override: ${{ env.APP_REPO_URL }}
+          env-vars-for-codebuild: TARGET_ENV,SUITE
+      - name: Return staging to the pool
+        id: staging-released
+        run: |
+          for slot in ${{ steps.drain.outputs.slots }}; do
+            shop-app/ci/scripts/release-lease.sh "$slot" "${{ steps.drain.outputs.holder }}"
+          done
+          echo "done=true" >> "$GITHUB_OUTPUT"
       - name: Take the production lock (shared with application releases)
         id: lock
         run: |
-          slot=$(shop-app/ci/scripts/lease.sh prod "${{ steps.drain.outputs.holder }}" 4200 1800)
+          slot=$(shop-app/ci/scripts/lease.sh prod "${{ steps.drain.outputs.holder }}" 3600 1200)
           echo "slot=$slot" >> "$GITHUB_OUTPUT"
-      - name: Deploy shared and production stacks
+      - name: Deploy production environment
         uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
+        env:
+          STAGE: prod
         with:
           project-name: infra-deploy-prod
+          env-vars-for-codebuild: STAGE
           hide-cloudwatch-logs: true
-      - name: Release locks
+      - name: Smoke-test production
+        uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
+        with:
+          project-name: shop-smoke-prod
+          source-location-override: ${{ env.APP_REPO_URL }}
+      - name: Release remaining locks
         if: always() && steps.drain.outputs.holder != ''
         run: |
-          for slot in ${{ steps.lock.outputs.slot }} ${{ steps.drain.outputs.slots }}; do
+          slots="${{ steps.lock.outputs.slot }}"
+          if [ "${{ steps.staging-released.outputs.done }}" != true ]; then slots="$slots ${{ steps.drain.outputs.slots }}"; fi
+          for slot in $slots; do
             shop-app/ci/scripts/release-lease.sh "$slot" "${{ steps.drain.outputs.holder }}"
           done

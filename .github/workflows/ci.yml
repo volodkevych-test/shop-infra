@@ -37,7 +37,7 @@ jobs:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/gh-infra-pr
           aws-region: ${{ env.AWS_REGION }}
           mask-aws-account-id: true
-      - name: Synth, test and diff in CodeBuild
+      - name: Synth and test in CodeBuild
         if: github.event_name == 'pull_request'
         uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
         with:
@@ -65,6 +65,10 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
           mask-aws-account-id: true
           role-duration-seconds: 5400
+      - name: Identify the released app version
+        if: github.event_name == 'merge_group'
+        id: app
+        run: echo "tree_sha=$(git -C shop-app rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - name: Lease a staging environment
         if: github.event_name == 'merge_group'
         id: lease
@@ -82,6 +86,20 @@ jobs:
           project-name: infra-deploy-env
           hide-cloudwatch-logs: true
           env-vars-for-codebuild: TARGET_ENV
+      - name: Deploy the released app version to ${{ steps.lease.outputs.slot }}
+        # The slot may still run an app change that failed its own verification; test infra
+        # against the app version on main, not against leftovers.
+        if: github.event_name == 'merge_group'
+        uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
+        env:
+          TARGET_ENV: ${{ steps.lease.outputs.slot }}
+          TREE_SHA: ${{ steps.app.outputs.tree_sha }}
+          ALLOW_MISSING_IMAGE: "1"
+        with:
+          project-name: shop-deploy
+          source-location-override: https://github.com/${{ github.repository_owner }}/shop-app.git
+          hide-cloudwatch-logs: true
+          env-vars-for-codebuild: TARGET_ENV,TREE_SHA,ALLOW_MISSING_IMAGE
       - name: Smoke tests on ${{ steps.lease.outputs.slot }}
         if: github.event_name == 'merge_group'
         uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
@@ -93,6 +111,18 @@ jobs:
           # Tests live in the app repo; without a version override CodeBuild uses its default branch.
           source-location-override: https://github.com/${{ github.repository_owner }}/shop-app.git
           env-vars-for-codebuild: TARGET_ENV,SUITE
+      - name: Restore ${{ steps.lease.outputs.slot }} to the infrastructure on main
+        # A rejected change must not leave a broken staging environment behind.
+        if: (failure() || cancelled()) && steps.lease.outputs.slot != ''
+        uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
+        env:
+          TARGET_ENV: ${{ steps.lease.outputs.slot }}
+        with:
+          project-name: infra-deploy-env
+          # A location override without a version builds the default branch.
+          source-location-override: https://github.com/${{ github.repository }}.git
+          hide-cloudwatch-logs: true
+          env-vars-for-codebuild: TARGET_ENV
       - name: Release staging environment
         if: always() && steps.lease.outputs.slot != ''
         run: shop-app/ci/scripts/release-lease.sh "${{ steps.lease.outputs.slot }}" "${{ steps.lease.outputs.holder }}"
