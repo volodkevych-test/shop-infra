@@ -1,4 +1,6 @@
 # Deploys the shared and production infrastructure for every change merged to main, in order.
+# Before deploying it drains the staging pool (shared resources must not change under running
+# tests) and takes the production lock shared with application releases.
 name: release
 
 on:
@@ -20,9 +22,13 @@ env:
 jobs:
   production:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 110
     environment: production
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/shop-app
+          path: shop-app
       - name: Mask account id
         run: echo "::add-mask::${{ secrets.AWS_ACCOUNT_ID }}"
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
@@ -30,8 +36,27 @@ jobs:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/gh-infra-prod
           aws-region: ${{ env.AWS_REGION }}
           mask-aws-account-id: true
+          role-duration-seconds: 7200
+      - name: Drain the staging pool
+        id: drain
+        run: |
+          holder="${GITHUB_REPOSITORY}/${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
+          echo "holder=$holder" >> "$GITHUB_OUTPUT"
+          slots=$(LEASE_STATS_FILE="$GITHUB_STEP_SUMMARY" shop-app/ci/scripts/lease-all.sh staging "$holder" 6000 2400)
+          echo "slots=$slots" >> "$GITHUB_OUTPUT"
+      - name: Take the production lock (shared with application releases)
+        id: lock
+        run: |
+          slot=$(shop-app/ci/scripts/lease.sh prod "${{ steps.drain.outputs.holder }}" 4200 1800)
+          echo "slot=$slot" >> "$GITHUB_OUTPUT"
       - name: Deploy shared and production stacks
         uses: aws-actions/aws-codebuild-run-build@7e46c3fa1c1f217e26a73712796b1f78938b534b # v1.0.19
         with:
           project-name: infra-deploy-prod
           hide-cloudwatch-logs: true
+      - name: Release locks
+        if: always() && steps.drain.outputs.holder != ''
+        run: |
+          for slot in ${{ steps.lock.outputs.slot }} ${{ steps.drain.outputs.slots }}; do
+            shop-app/ci/scripts/release-lease.sh "$slot" "${{ steps.drain.outputs.holder }}"
+          done
