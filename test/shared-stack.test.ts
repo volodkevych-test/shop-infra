@@ -267,8 +267,8 @@ describe('GitHub OIDC', () => {
     ['gh-shop-queue', ['shop-deploy', 'shop-e2e', 'shop-merge']],
     ['gh-shop-prod', ['shop-promote', 'shop-smoke-prod']],
     ['gh-infra-pr', ['infra-checks']],
-    ['gh-infra-queue', ['infra-deploy-env', 'shop-e2e']],
-    ['gh-infra-prod', ['infra-deploy-prod']],
+    ['gh-infra-queue', ['infra-deploy-env', 'shop-deploy', 'shop-e2e']],
+    ['gh-infra-prod', ['infra-deploy-prod', 'shop-e2e', 'shop-smoke-prod']],
   ])('%s may start exactly %p', (name, projects) => {
     expect([...GITHUB_ROLES.find((r) => r.name === name)!.projects].sort()).toEqual(projects);
   });

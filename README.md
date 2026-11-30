@@ -158,10 +158,10 @@ stack whose imports do not exist yet.
   |---|---|---|---|
   | `gh-shop-pr` | `P:pull_request:event_name:pull_request` | `shop-pr` | 1 h |
   | `gh-shop-queue` | `P:ref:refs/heads/gh-readonly-queue/main/*:event_name:merge_group` (StringLike) | `shop-merge`, `shop-deploy`, `shop-e2e` | 2 h |
-  | `gh-shop-prod` | `P:environment:production:event_name:push` | `shop-promote`, `shop-smoke-prod` | 1 h |
+  | `gh-shop-prod` | `P:environment:production:event_name:push` | `shop-promote`, `shop-smoke-prod` | 2 h |
   | `gh-infra-pr` | `P:pull_request:event_name:pull_request` | `infra-checks` | 1 h |
-  | `gh-infra-queue` | `P:ref:refs/heads/gh-readonly-queue/main/*:event_name:merge_group` (StringLike) | `infra-deploy-env`, `shop-e2e` | 2 h |
-  | `gh-infra-prod` | `P:environment:production:event_name:push` | `infra-deploy-prod` | 1 h |
+  | `gh-infra-queue` | `P:ref:refs/heads/gh-readonly-queue/main/*:event_name:merge_group` (StringLike) | `infra-deploy-env`, `shop-deploy`, `shop-e2e` | 2 h |
+  | `gh-infra-prod` | `P:environment:production:event_name:push` | `infra-deploy-prod`, `shop-e2e`, `shop-smoke-prod` | 2 h |
 
   Roles can only call `codebuild:StartBuild` / `BatchGetBuilds` on their projects and
   `logs:GetLogEvents` on those projects' log streams. Queue and prod roles can also read `/shop/*`
