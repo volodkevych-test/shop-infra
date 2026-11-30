@@ -1,4 +1,4 @@
-# Deploys the shared stack and the prod env stack.
+# One stage of an infrastructure release. STAGE: shared | staging | prod.
 version: 0.2
 env:
   shell: bash
@@ -10,4 +10,4 @@ phases:
       - npm ci
   build:
     commands:
-      - npx cdk deploy shop-shared shop-env-prod --require-approval never --progress events
+      - ci/scripts/deploy-release.sh "$STAGE"
