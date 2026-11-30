@@ -48,8 +48,9 @@ const UNVERIFIED_IMAGE_MAX_AGE = Duration.days(14);
 const REPORT_RETENTION = Duration.days(90);
 const BUILD_TIMEOUT = Duration.minutes(60);
 const GITHUB_ROLE_SESSION = Duration.hours(1);
-// Merge-queue workflows hold one session across build, deploy and E2E (they request 5400s).
-const GITHUB_QUEUE_ROLE_SESSION = Duration.hours(2);
+// Merge-queue and release workflows hold one session across lease waits, deploys and tests
+// (they request 5400s), and must still be able to release their leases at the end.
+const GITHUB_LONG_ROLE_SESSION = Duration.hours(2);
 const CDK_QUALIFIER = 'hnb659fds';
 const ARTIFACT_PREFIXES = ['timings/', 'reports/'];
 
@@ -401,7 +402,7 @@ export class SharedStack extends Stack {
       roleName: spec.name,
       description: `GitHub Actions role for ${spec.repo} (${spec.trigger})`,
       assumedBy: new iam.WebIdentityPrincipal(provider.oidcProviderArn, conditions),
-      maxSessionDuration: spec.trigger === 'merge_queue' ? GITHUB_QUEUE_ROLE_SESSION : GITHUB_ROLE_SESSION,
+      maxSessionDuration: spec.trigger === 'pull_request' ? GITHUB_ROLE_SESSION : GITHUB_LONG_ROLE_SESSION,
     });
 
     const projectArn = (name: ProjectName) => this.formatArn({ service: 'codebuild', resource: 'project', resourceName: name });

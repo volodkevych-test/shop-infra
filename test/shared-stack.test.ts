@@ -248,10 +248,10 @@ describe('GitHub OIDC', () => {
   test.each([
     ['gh-shop-pr', 3600],
     ['gh-shop-queue', 7200],
-    ['gh-shop-prod', 3600],
+    ['gh-shop-prod', 7200],
     ['gh-infra-pr', 3600],
     ['gh-infra-queue', 7200],
-    ['gh-infra-prod', 3600],
+    ['gh-infra-prod', 7200],
   ])('%s max session duration is %d seconds', (name, seconds) => {
     expect(roleByName(name).MaxSessionDuration).toBe(seconds);
   });
