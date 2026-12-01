@@ -136,6 +136,12 @@ Env stacks have no CDK dependency on `shop-shared` (they use CloudFormation impo
 env stack never deploys the shared stack. Deploy `shop-shared` first; CloudFormation rejects an env
 stack whose imports do not exist yet.
 
+## Release order
+
+Every merged change is released staging first, then prod: drain the staging pool, deploy `shop-shared`,
+deploy `shop-env-staging-1..3`, smoke-test staging, return the pool, take the `prod` lock, deploy
+`shop-env-prod`, smoke-test prod. See `.github/workflows/release.yml`.
+
 ## Security model
 
 - **Private by default.** Tasks run in private subnets with no public IP. The ALB is internal. No
